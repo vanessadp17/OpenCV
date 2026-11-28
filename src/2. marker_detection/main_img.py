@@ -6,6 +6,7 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
+from geometry import draw_scale
 from marker_detection import make_detector, check_marker
 from settings import Settings
 from utils import check_dir
@@ -28,8 +29,8 @@ def annotate(frame: np.ndarray, gray: np.ndarray) -> tuple[int, int]:
         return 0, 0
 
     # scale lines/text with the image so they stay readable on large photos
-    scale = max(frame.shape[1] / 640, 1.0)
-    thickness = max(int(scale), 1)
+    out = frame.copy()
+    scale, thickness = draw_scale(out)
 
     valid = rejected = 0
     for ids, corners in zip(marker_IDs, marker_corners):

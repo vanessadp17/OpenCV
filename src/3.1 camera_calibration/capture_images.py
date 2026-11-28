@@ -12,7 +12,7 @@ from utils import check_dir
 Chess_Board_Dimensions = Settings.checker_board_dim
 
 # checks images dir is exist or not
-image_path = Settings.images_local_path
+image_path = f"{Settings.images_path}/mac"
 check_dir(image_path)
 
 # continue numbering after the highest existing image<N>.png, never overwrites

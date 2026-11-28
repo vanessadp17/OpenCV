@@ -1,0 +1,232 @@
+"""Vet native iPhone Camera-app photos before calibration.
+
+The Camera app can't show a live checkerboard overlay, so the workflow is:
+  1. shoot ~10 photos in the Camera app, AirDrop them into images/iphone_inbox/
+  2. run this script: every photo is checked and moved to
+       images/iphone/            -> accepted, used by calibration_script.py
+       images/iphone_rejected/   -> rejected, reason in the printout
+     HEIC originals are converted to JPG and kept in images/iphone_originals/
+  3. look at the coverage map + "still missing" list, shoot those poses, repeat
+  4. when it says "enough", set Settings.calib_device = "iphone" and run calibration_script.py
+
+Shooting checklist:
+  - board glued flat on rigid card / foam, matte print, even light, no glare
+  - Photo mode at 1x. Settings > Camera > Macro Control ON, then turn the macro
+    toggle off in the Camera app, so iOS does not switch to the ultra-wide lens up close.
+    No Portrait mode, Live Photo off
+  - same orientation every time (portrait, 4284x5712)
+  - whole board in frame, sharp (tap the board to focus, hold still)
+  - keep the board roughly upright in the photo (tilt it, but don't turn it more than
+    ~45 deg in the image plane), so the corners get the same numbering in every photo
+  - board in every corner / edge of the frame, some shots filling most of the frame,
+    some tilted 30-45 deg left / right / up / down
+"""
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import cv2 as cv
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from calibrate import board_object_points, find_board
+from exif import read_exif
+from settings import Settings
+from utils import check_dir
+
+S = Settings
+IMAGE_SIZE = tuple(S.image_sizes["iphone"])  # (width, height)
+GRID_COLS, GRID_ROWS = S.vet_coverage_grid
+REGION_NAMES = {                              # names for a 3x3 grid, fallback "cell (c, r)"
+    (0, 0): "top-left", (1, 0): "top", (2, 0): "top-right",
+    (0, 1): "left", (1, 1): "centre", (2, 1): "right",
+    (0, 2): "bottom-left", (1, 2): "bottom", (2, 2): "bottom-right",
+}
+
+
+def lens_key(exif: dict) -> tuple | None:
+    """What identifies 'the same camera': lens model + real focal length."""
+    if "LensModel" not in exif and "FocalLength" not in exif:
+        return None
+    return exif.get("LensModel"), round(float(exif.get("FocalLength", 0)), 2)
+
+
+def convert_heic(path: Path) -> Path:
+    """HEIC -> JPG next to it with macOS sips (keeps EXIF); original goes to iphone_originals/."""
+    jpg = path.with_suffix(".jpg")
+    subprocess.run(
+        ["sips", "-s", "format", "jpeg", "-s", "formatOptions", "best", str(path), "--out", str(jpg)],
+        check=True, capture_output=True,
+    )
+    shutil.move(path, unique(S.iphone_originals_dir / path.name))
+    return jpg
+
+
+def unique(dst: Path) -> Path:
+    """dst, or dst with _1, _2 ... appended if it already exists (never overwrite)."""
+    k, out = 1, dst
+    while out.exists():
+        out = dst.with_name(f"{dst.stem}_{k}{dst.suffix}")
+        k += 1
+    return out
+
+
+def analyse(path: Path) -> dict:
+    """Board corners + quality stats of one photo; 'reason' is set when it is unusable."""
+    info = {"file": path.name, "exif": read_exif(path), "reason": None}
+    image = cv.imread(str(path))              # applies the EXIF orientation
+    if image is None:
+        return info | {"reason": "could not be read"}
+    size = image.shape[1::-1]
+    if size != IMAGE_SIZE:
+        return info | {"reason": f"size {size[0]}x{size[1]} != {IMAGE_SIZE[0]}x{IMAGE_SIZE[1]} "
+                                 "(landscape shot or not the 1x 24 MP photo mode?)"}
+    gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
+    corners = find_board(gray, method="subpix")   # fast; calibration re-detects with its own method
+    if corners is None:
+        return info | {"reason": "board not found (whole board in frame? glare?)"}
+    pts = corners.reshape(-1, 2)
+
+    edge_px = cv.estimateChessboardSharpness(gray, S.checker_board_dim, corners)[0][0]
+    w, h = IMAGE_SIZE
+    area_frac = cv.contourArea(cv.convexHull(pts)) / (w * h)
+
+    # tilt between board normal and camera axis, with a rough focal length guess
+    f = S.vet_focal_guess_frac * w
+    K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]])
+    _, rvec, _ = cv.solvePnP(board_object_points(), pts, K, None)
+    R, _ = cv.Rodrigues(rvec)
+    tilt = float(np.degrees(np.arccos(min(1.0, abs(R[2, 2])))))
+
+    info |= {"pts": pts, "edge_px": edge_px, "area_frac": area_frac, "tilt": tilt}
+    if edge_px > S.vet_max_edge_px:
+        info["reason"] = f"blurry (edge width {edge_px:.1f} px > {S.vet_max_edge_px} px)"
+    return info
+
+
+def coverage(all_pts: list[np.ndarray]) -> np.ndarray:
+    """Corner count per grid region, shape (rows, cols)."""
+    w, h = IMAGE_SIZE
+    counts = np.zeros((GRID_ROWS, GRID_COLS), int)
+    for pts in all_pts:
+        c = np.clip((pts[:, 0] / w * GRID_COLS).astype(int), 0, GRID_COLS - 1)
+        r = np.clip((pts[:, 1] / h * GRID_ROWS).astype(int), 0, GRID_ROWS - 1)
+        np.add.at(counts, (r, c), 1)
+    return counts
+
+
+def save_map(all_pts: list[np.ndarray], counts: np.ndarray) -> None:
+    """Coverage picture: corners of every accepted photo, uncovered regions in red."""
+    w, h = IMAGE_SIZE
+    k = S.vet_map_max_side / max(w, h)
+    mw, mh = int(w * k), int(h * k)
+    canvas = np.full((mh, mw, 3), 255, np.uint8)
+    overlay = canvas.copy()
+    for r in range(GRID_ROWS):
+        for c in range(GRID_COLS):
+            x0, y0 = int(c * mw / GRID_COLS), int(r * mh / GRID_ROWS)
+            x1, y1 = int((c + 1) * mw / GRID_COLS), int((r + 1) * mh / GRID_ROWS)
+            if counts[r, c] < S.vet_min_cell_corners:
+                cv.rectangle(overlay, (x0, y0), (x1, y1), S.red, -1)
+            cv.rectangle(canvas, (x0, y0), (x1, y1), (160, 160, 160), 1)
+    canvas = cv.addWeighted(overlay, S.vet_map_alpha, canvas, 1 - S.vet_map_alpha, 0)
+    for i, pts in enumerate(all_pts):
+        color = S.gap_arm_colors[i % len(S.gap_arm_colors)]
+        hull = cv.convexHull((pts * k).astype(np.int32))
+        cv.polylines(canvas, [hull], True, color, 1, S.line)
+        for x, y in pts * k:
+            cv.circle(canvas, (int(x), int(y)), 2, color, -1, S.line)
+    for r in range(GRID_ROWS):
+        for c in range(GRID_COLS):
+            org = (int(c * mw / GRID_COLS) + 6, int(r * mh / GRID_ROWS) + 22)
+            cv.putText(canvas, str(counts[r, c]), org, S.font, 1.4, (0, 0, 0), 2, S.line)
+    check_dir(S.vet_map_path.parent)
+    cv.imwrite(str(S.vet_map_path), canvas)
+
+
+def main() -> None:
+    for d in (S.iphone_inbox_dir, S.iphone_accepted_dir, S.iphone_rejected_dir, S.iphone_originals_dir):
+        check_dir(d)
+
+    # convert HEIC first (OpenCV can't read it)
+    for p in sorted(S.iphone_inbox_dir.iterdir()):
+        if p.suffix.lower() in S.heic_exts:
+            print(f"{p.name}: converting HEIC -> JPG")
+            convert_heic(p)
+
+    # already accepted photos: they count for coverage and fix the reference lens
+    accepted = []
+    for p in sorted(S.iphone_accepted_dir.iterdir()):
+        if p.suffix.lower() in S.img_exts:
+            info = analyse(p)
+            if info["reason"]:
+                print(f"{p.name}: already in iphone/ but {info['reason']} (move it out?)")
+            else:
+                accepted.append(info)
+    ref_lens = next((lens_key(a["exif"]) for a in accepted if lens_key(a["exif"])), None)
+    print(f"{len(accepted)} photos already accepted")
+
+    new = sorted(p for p in S.iphone_inbox_dir.iterdir() if p.suffix.lower() in S.img_exts)
+    if not new:
+        print(f'No new photos in "{S.iphone_inbox_dir}"')
+    n_ok = n_bad = 0
+    for p in new:
+        info = analyse(p)
+        lens = lens_key(info["exif"])
+        if not info["reason"]:
+            if lens is None:
+                print(f"{p.name}: no lens EXIF (edited / screenshot?), lens not checked")
+            elif ref_lens is None:
+                ref_lens = lens
+                print(f"reference lens: {lens[0]} ({lens[1]} mm)")
+            elif lens != ref_lens:
+                info["reason"] = (f"different lens {lens[0]} ({lens[1]} mm), expected "
+                                  f"{ref_lens[0]} ({ref_lens[1]} mm). Macro mode / zoom?")
+        if info["reason"]:
+            shutil.move(p, unique(S.iphone_rejected_dir / p.name))
+            print(f"REJECT {p.name}: {info['reason']}")
+            n_bad += 1
+        else:
+            shutil.move(p, unique(S.iphone_accepted_dir / p.name))
+            accepted.append(info)
+            print(f"ok     {p.name}: edge {info['edge_px']:.1f} px, board {info['area_frac']:.0%} "
+                  f"of image, tilt {info['tilt']:.0f} deg")
+            n_ok += 1
+    if new:
+        print(f"\nThis batch: {n_ok} accepted, {n_bad} rejected")
+
+    # ---- what is still missing
+    all_pts = [a["pts"] for a in accepted]
+    counts = coverage(all_pts)
+    save_map(all_pts, counts)
+    n_tilted = sum(a["tilt"] >= S.vet_tilt_deg for a in accepted)
+    n_close = sum(a["area_frac"] >= S.vet_close_board_frac for a in accepted)
+    empty = [REGION_NAMES.get((c, r), f"cell ({c}, {r})")
+             for r in range(GRID_ROWS) for c in range(GRID_COLS)
+             if counts[r, c] < S.vet_min_cell_corners]
+
+    print(f"\nAccepted total : {len(accepted)} / {S.vet_min_images}")
+    print(f"Tilted (>{S.vet_tilt_deg:.0f} deg): {n_tilted} / {S.vet_min_tilted}")
+    print(f"Close (board >{S.vet_close_board_frac:.0%}): {n_close} / {S.vet_min_close}")
+    print(f"Regions without corners: {', '.join(empty) if empty else 'none'}")
+    print(f"Coverage map: {S.vet_map_path}")
+
+    todo = []
+    if empty:
+        todo.append(f"put the board in the {', '.join(empty)} of the frame")
+    if n_tilted < S.vet_min_tilted:
+        todo.append(f"{S.vet_min_tilted - n_tilted} more shots with the board tilted 30-45 deg")
+    if n_close < S.vet_min_close:
+        todo.append(f"{S.vet_min_close - n_close} more close shots, board filling most of the frame "
+                    "(phone ~25 cm from the board, put it in the image corners too)")
+    if len(accepted) < S.vet_min_images:
+        todo.append(f"{S.vet_min_images - len(accepted)} more good photos in total")
+    if todo:
+        print("\nNOT enough yet. Next batch:\n  - " + "\n  - ".join(todo))
+    else:
+        print('\nEnough. Set Settings.calib_device = "iphone" and run calibration_script.py')
+
+
+if __name__ == "__main__":
+    main()
