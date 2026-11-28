@@ -128,3 +128,87 @@ class Settings:
     # Real edge length of the PRINTED black square, in mm (measure with a ruler,
     # white margin not included). Used for distance / pose estimation.
     marker_length_mm = 110.0
+    # ------------------------------------------------------------ 6. gap_measure
+    mode2_dir = gap_dir / "mode_2"
+    model_dir = gap_dir / "mode_model"
+    draw_ref_width = 1000           # px; image width at which drawing scale = 1 (draw_scale)
+
+    # measure_img.py: COCO input
+    gap_category = "gap"           # COCO category name of gap polygons
+    gap_sections = 50              # cross-sections per annotation, shared by its arms (--n)
+
+    # gap_shape.py: mask used to find arms / junctions (widths come from the exact polygon)
+    gap_mask_px_per_width = 12     # mask px across the gap (sets the mm -> px resolution)
+    gap_mask_res_min = 1.0         # px/mm, lower clamp of that resolution
+    gap_mask_res_max = 40.0        # px/mm, upper clamp
+    gap_mask_max_side = 4000       # px; mask side cap (float distance transform <= 64 MB)
+    gap_mask_min_width_px = 4      # px; warn when the gap is thinner than this in the mask
+    gap_mask_margin_px = 4         # px; empty border around the polygon in the mask
+    gap_mask_subpixel_bits = 4     # fillPoly sub-pixel precision (vertices at 1/16 px)
+    gap_thinning = cv.ximgproc.THINNING_GUOHALL   # centre-line algorithm (Zhang-Suen
+                                   # erases anti-diagonal arms, e.g. one stroke of an X)
+    gap_resample_per_width = 4     # centre-line points per gap width
+    gap_smooth_window = 1.0        # × gap width; centre-line smoothing half-window
+
+    # gap_shape.py: arms, corners, junctions (lengths are in multiples of the gap width)
+    gap_spur_factor = 1.5          # open branch shorter than this × width = thinning artefact
+    gap_corner_window = 3.0        # × width; direction window before/after a point (corners, tangents)
+    gap_corner_deg = 35.0          # deg; turn sharper than this splits an arm (L corner)
+    gap_straight_deg = 20.0        # deg; max deviation for two arms to continue through a junction
+    gap_axis_deg = 15.0            # deg; within this of image axes = horizontal / vertical / "+"
+    gap_curved_deg = 20.0          # deg; total turning above this = "curved" arm
+    gap_junction_pad = 1.0         # × width added to the junction radius (no sections inside)
+    gap_end_pad = 0.5              # × width kept free at open arm ends
+    gap_max_width_ratio = 2.0      # drop a section wider than this × local mask width
+
+    # measure_img.py: drawing
+    gap_overlay_alpha = 0.3        # polygon overlay opacity
+    gap_label_scale = 1.1          # section label font × draw_scale
+    gap_tag_scale = 1.2            # arm tag / junction type font × draw_scale
+    gap_summary_scale = 1.4        # summary band font × draw_scale
+    gap_font_shrink = 0.9          # summary font shrink step until it fits the width
+    gap_label_offset = 8           # × line thickness; label distance from its point
+    gap_label_pad_px = 4           # white box padding around labels
+    gap_band_pad_px = 20           # summary band padding
+    gap_centre_line_px = 1         # × line thickness; arm centre-line thickness
+    gap_point_radius = 1           # × line thickness; section end-point radius
+    gap_label_bg = (255, 255, 255)       # BGR; label boxes + summary band background
+    gap_junction_color = (255, 0, 255)   # BGR; junction circles + type
+    gap_arm_colors = [             # BGR; one colour per arm centre line (cycled)
+        (255, 128, 0), (0, 165, 255), (255, 0, 128), (0, 200, 120), (128, 0, 255),
+    ]
+
+    # measure_manual.py: point picker window (sizes in screen px; zoom is relative)
+    manual_display_max = 1280      # px; longest window side at zoom x1
+    manual_max_zoom = 40.0         # highest zoom factor
+    manual_zoom_step = 1.25        # zoom factor per wheel notch / "+" (zoom out = 1 / step)
+    manual_nearest_zoom = 2.0      # screen px per image px above which pixels are drawn as blocks
+    manual_pan_fraction = 0.125    # wasd pan step, fraction of the window width
+    manual_wait_ms = 20            # ms; event-loop poll interval (cv.waitKey)
+    manual_marker_radius = 6       # px; circle around a clicked point
+    manual_marker_cross = 10       # px; cross size at a clicked point
+    manual_line_px = 1             # px; line / marker / text thickness in the window
+    manual_tag_scale = 1.0         # font scale of the live "#k x.x mm" tags
+    manual_tag_offset = 10         # px; tag distance right of the line
+    manual_tag_pad = 2             # px; white box padding around a tag
+    manual_hint_height = 22        # px; white hint bar at the top of the window
+    manual_hint_org = (6, 16)      # px; text position inside the hint bar
+    manual_hint_scale = 1.0        # font scale of the hint text
+    # keys (cv.waitKey codes): Enter/Space confirm, q/Esc cancel, u/Backspace undo
+    # (Backspace is 8, or 127 on macOS)
+    manual_keys_confirm = (13, 32)
+    manual_keys_cancel = (ord("q"), 27)
+    manual_keys_undo = (ord("u"), 8, 127)
+
+    # measure_manual.py: saved annotation (summary band reuses gap_summary_scale,
+    # gap_font_shrink, gap_band_pad_px and gap_label_bg)
+    manual_label_scale = 1.5       # "#k x.x mm" font × draw_scale
+    manual_label_offset = 12       # × line thickness; label distance above / below the line
+    manual_label_step_pad = 10     # px; extra space between stacked label positions
+    manual_label_tries = 15        # positions tried on each side before giving up
+    # ------------------------------------------------------------ 7. viewer (src/viewer, read-only results page)
+    viewer_host = "127.0.0.1"      # localhost only; use "0.0.0.0" to open it on the phone (same Wi-Fi)
+    viewer_port = 8000
+    viewer_thumb_px = 480          # px; longest side of grid thumbnails (full image opens on click)
+    viewer_thumb_quality = 80      # JPEG quality of thumbnails
+    viewer_thumb_cache = 512       # thumbnails kept in memory (keyed on file + modification time)
