@@ -49,12 +49,12 @@ class Settings:
     checker_board_dim = (8, 6)
     checker_square_mm = 25
     termination_criteria = (cv.TERM_CRITERIA_EPS + cv.TERM_CRITERIA_MAX_ITER, 30, 0.001)
-    calib_device = "mac"
+    calib_device = "webcam"
     calib_data = f"MultiMatrix_{calib_device}"
     calib_dir = ROOT / "src" / "4. calib_data"
     green = (0, 255, 0)
     image_sizes = {
-        "mac" : (1920, 1080),
+        "webcam" : (1920, 1080),
         "iphone" : (4284, 5712),
         "app" : (377, 495),
     }
