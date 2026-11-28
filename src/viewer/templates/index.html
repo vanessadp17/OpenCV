@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1c1f24; --muted: #6b7280;
+    --border: #e3e6ea; --accent: #2563eb; --code: #eef1f5; --warn: #b45309;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111316; --card: #1a1d21; --text: #e6e8eb; --muted: #9aa1ab;
+      --border: #2a2e34; --accent: #60a5fa; --code: #23272d; --warn: #f59e0b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  nav { position: sticky; top: 0; z-index: 10; background: var(--card);
+        border-bottom: 1px solid var(--border); padding: 10px 16px;
+        display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  nav strong { margin-right: 10px; }
+  nav a { color: var(--text); text-decoration: none; padding: 3px 10px;
+          border: 1px solid var(--border); border-radius: 999px; font-size: 13px; }
+  nav a:hover { border-color: var(--accent); color: var(--accent); }
+  main { max-width: 1400px; margin: 0 auto; padding: 16px; }
+  section { background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+            padding: 16px 20px; margin-bottom: 18px; scroll-margin-top: 60px; }
+  h2 { margin: 0 0 4px; font-size: 20px; }
+  h2 .num { color: var(--accent); margin-right: 6px; }
+  h3 { font-size: 15px; margin: 18px 0 8px; }
+  .count { color: var(--muted); font-weight: normal; font-size: 13px; }
+  summary { cursor: pointer; }
+  summary h3 { display: inline; }
+  .empty { color: var(--muted); font-size: 14px; }
+  code { background: var(--code); padding: 1px 6px; border-radius: 4px; font-size: 13px; }
+  .grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+  figure { margin: 0; }
+  figure img { width: 100%; height: 160px; object-fit: contain; background: var(--code);
+               border-radius: 6px; cursor: zoom-in; display: block; }
+  figcaption { font-size: 12px; color: var(--muted); overflow: hidden;
+               text-overflow: ellipsis; white-space: nowrap; }
+  .single img { max-width: 100%; max-height: 520px; border-radius: 6px; cursor: zoom-in; }
+  embed { width: 100%; height: 520px; border: 1px solid var(--border); border-radius: 6px; }
+  .gap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px;
+         padding: 12px 0; border-top: 1px solid var(--border); }
+  .gap:first-of-type { border-top: 0; }
+  .gap img { width: 100%; border-radius: 6px; cursor: zoom-in; }
+  @media (max-width: 800px) { .gap { grid-template-columns: 1fr; } }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .scroll { overflow-x: auto; }
+  pre { background: var(--code); padding: 10px; border-radius: 6px; max-height: 320px;
+        overflow: auto; font-size: 12px; }
+  .meta { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+  .error { color: var(--warn); }
+  #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.88); display: none;
+              align-items: center; justify-content: center; z-index: 20; flex-direction: column; }
+  #lightbox.open { display: flex; }
+  #lightbox img { max-width: 96vw; max-height: 88vh; object-fit: contain; }
+  #lightbox p { color: #ddd; font-size: 13px; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<nav>
+  <strong>{{ title }}</strong>
+  {% for s in sections %}<a href="#s-{{ s.id }}">{{ s.id }}. {{ s.title }}</a>{% endfor %}
+</nav>
+<main>
+{% for s in sections %}
+<section id="s-{{ s.id }}">
+  <h2><span class="num">{{ s.id }}</span>{{ s.title }}</h2>
+  {% for src in s.sources %}
+    {% if src.collapsed %}<details><summary><h3>{{ src.label }} <span class="count">({{ src.count }})</span></h3></summary>
+    {% else %}<h3>{{ src.label }} {% if src.count > 1 %}<span class="count">({{ src.count }})</span>{% endif %}</h3>{% endif %}
+
+    {% if not src["items"] %}
+      <p class="empty">Nothing yet. Run <code>{{ s.run_hint }}</code></p>
+
+    {% elif src.kind == "images" %}
+      <div class="grid">
+      {% for it in src["items"] %}
+        <figure><img loading="lazy" src="{{ it.thumb }}" data-full="{{ it.url }}" alt="{{ it.name }}">
+          <figcaption title="{{ it.name }}">{{ it.name }} · {{ it.mtime }}</figcaption></figure>
+      {% endfor %}
+      </div>
+
+    {% elif src.kind == "file" %}
+      {% set it = src["items"][0] %}
+      <div class="meta">{{ it.name }} · {{ it.mtime }} · <a href="{{ it.url }}" target="_blank">open</a></div>
+      {% if it.is_pdf %}<embed src="{{ it.url }}" type="application/pdf">
+      {% else %}<div class="single"><img src="{{ it.url }}" data-full="{{ it.url }}" alt="{{ it.name }}"></div>{% endif %}
+
+    {% elif src.kind == "gaps" %}
+      {% for it in src["items"] %}
+      <div class="gap">
+        <img loading="lazy" src="{{ it.thumb }}" data-full="{{ it.url }}" alt="{{ it.name }}">
+        <div>
+          <div class="meta"><strong>{{ it.name }}</strong> · {{ it.mtime }}
+            {% if it.lens_correction is not none %} · lens correction {{ "on" if it.lens_correction else "off" }}{% endif %}</div>
+          {% if it.error %}<p class="error">{{ it.error }}</p>{% endif %}
+          {% if it.rows %}
+          <div class="scroll"><table>
+            <tr>{% for h in it.head %}<th>{{ h }}</th>{% endfor %}</tr>
+            {% for r in it.rows %}<tr>{% for c in r %}<td>{{ c if c is not none else "–" }}</td>{% endfor %}</tr>{% endfor %}
+          </table></div>
+          {% elif not it.error %}<p class="empty">No JSON next to this image.</p>{% endif %}
+          {% if it.raw %}<details><summary>raw JSON</summary><pre>{{ it.raw }}</pre></details>{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+
+    {% elif src.kind == "calibration" %}
+      <div class="scroll"><table>
+        <tr><th>file</th><th>fx</th><th>fy</th><th>cx</th><th>cy</th><th>distortion (k1, k2, p1, p2, k3)</th><th>views</th><th>saved</th></tr>
+        {% for it in src["items"] %}
+          {% if it.error %}<tr><td>{{ it.name }}</td><td colspan="7" class="error">{{ it.error }}</td></tr>
+          {% else %}<tr><td>{{ it.name }}</td><td>{{ it.fx }}</td><td>{{ it.fy }}</td><td>{{ it.cx }}</td><td>{{ it.cy }}</td>
+            <td>{{ it.dist }}</td><td>{{ it.views if it.views is not none else "–" }}</td><td>{{ it.mtime }}</td></tr>{% endif %}
+        {% endfor %}
+      </table></div>
+    {% endif %}
+
+    {% if src.collapsed %}</details>{% endif %}
+  {% endfor %}
+</section>
+{% endfor %}
+</main>
+
+<div id="lightbox" role="dialog" aria-label="image viewer"><img alt=""><p></p></div>
+<script>
+  // click a thumbnail -> full image; Esc / click closes, arrow keys go to the neighbours
+  const box = document.getElementById("lightbox"), big = box.querySelector("img"), cap = box.querySelector("p");
+  let list = [], pos = 0;
+  function show(i) {
+    pos = (i + list.length) % list.length;
+    big.src = list[pos].dataset.full;
+    cap.textContent = list[pos].alt + "  (" + (pos + 1) + " / " + list.length + ")";
+  }
+  document.addEventListener("click", e => {
+    const t = e.target;
+    if (t.matches("img[data-full]") && !box.contains(t)) {
+      const scope = t.closest(".grid, section");
+      list = [...scope.querySelectorAll("img[data-full]")];
+      box.classList.add("open"); show(list.indexOf(t));
+    } else if (box.contains(t)) { box.classList.remove("open"); big.src = ""; }
+  });
+  document.addEventListener("keydown", e => {
+    if (!box.classList.contains("open")) return;
+    if (e.key === "Escape") { box.classList.remove("open"); big.src = ""; }
+    if (e.key === "ArrowRight") show(pos + 1);
+    if (e.key === "ArrowLeft") show(pos - 1);
+  });
+</script>
+</body>
+</html>
