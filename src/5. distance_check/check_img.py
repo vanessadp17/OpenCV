@@ -8,6 +8,7 @@ import numpy as np
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 from calibrate import load_calibration
+from geometry import draw_scale
 from marker_detection import make_detector, check_marker
 from settings import Settings
 from utils import check_dir
@@ -55,8 +56,8 @@ def process_image(path: Path) -> None:
         return
 
     # scale lines/text with the image so they stay readable on large photos
-    scale = max(frame.shape[1] / 1000, 1.0)
-    thickness = max(int(scale), 1)
+    out = frame.copy()
+    scale, thickness = draw_scale(out)
 
     for ids, corners in zip(marker_IDs, marker_corners):
         pts = corners.reshape(4, 2)

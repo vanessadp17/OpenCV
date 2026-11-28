@@ -1,0 +1,55 @@
+import sys
+from pathlib import Path
+
+import cv2 as cv
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from marker_detection import make_detector, check_marker
+from settings import Settings
+
+
+def redistort(pts: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray) -> np.ndarray:
+    """Inverse of _undistort: undistorted pixels -> raw (distorted) image pixels."""
+    pts = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
+    norm = (pts - cam_mat[:2, 2]) / np.diag(cam_mat)[:2]
+    obj = np.hstack([norm, np.ones((len(norm), 1))])
+    img, _ = cv.projectPoints(obj, np.zeros(3), np.zeros(3), cam_mat, dist_coef)
+    return img.reshape(-1, 2)
+
+
+def draw_scale(frame: np.ndarray) -> tuple[float, int]:
+    """Font scale / line thickness that stay readable on large photos."""
+    scale = max(frame.shape[1] / Settings.draw_ref_width, 1.0)
+    return scale, max(int(scale), 1)
+
+
+def undistort(pts: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray) -> np.ndarray:
+    """Remove lens distortion from pixel points, keeping them in pixel units."""
+    pts = np.asarray(pts, dtype=np.float32).reshape(-1, 1, 2)
+    return cv.undistortPoints(pts, cam_mat, dist_coef, P=cam_mat).reshape(-1, 2)
+
+
+def marker_homography(
+    gray: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Calibrate on the first valid ArUco marker.
+
+    Returns (H, corners): H maps undistorted pixels to mm on the marker plane,
+    corners are the marker's raw pixel corners (for drawing). None if no valid marker.
+    """
+    marker_corners, marker_ids, _ = make_detector().detectMarkers(gray)
+    if marker_ids is None:
+        return None
+
+    L = Settings.marker_length_mm
+    # ArUco corner order: top-left, top-right, bottom-right, bottom-left
+    plane_mm = np.array([[0, 0], [L, 0], [L, L], [0, L]], dtype=np.float32)
+
+    for corners in marker_corners:
+        pts = corners.reshape(4, 2)
+        ok, _ = check_marker(gray, pts)
+        if ok:
+            H = cv.getPerspectiveTransform(undistort(pts, cam_mat, dist_coef), plane_mm)
+            return H, pts
+    return None
