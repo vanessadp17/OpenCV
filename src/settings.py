@@ -52,3 +52,7 @@ class Settings:
     calib_data = "MultiMatrix"
     calib_dir = ROOT / "src" / "4. calib_data"
     green = (0, 255, 0)
+    # ------------------------------------------------------------ 5. distance_check
+    # Real edge length of the PRINTED black square, in mm (measure with a ruler,
+    # white margin not included). Used for distance / pose estimation.
+    marker_length_mm = 110.0
