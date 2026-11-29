@@ -3,7 +3,6 @@ from pathlib import Path
 from cv2 import aruco
 import cv2 as cv
 
-# project root = src/; inputs/ and outputs/ sit next to it
 ROOT = Path(__file__).resolve().parents[2]
 INPUTS = ROOT.parent / "inputs"
 OUTPUTS = ROOT.parent / "outputs"
@@ -24,7 +23,6 @@ class Settings:
     data_dir = INPUTS / "aruco_imgs"
     data_detected_dir = OUTPUTS / "aruco_detected"
     dist_3d_dir = OUTPUTS / "aruco_3d_dist"
-    masks_dir = INPUTS / "aruco_masks" / "SegmentationClass"
     coco_dir = INPUTS / "annotations" / "instances_default.json"
     gap_dir = OUTPUTS / "aruco_gap_measure"
     img_exts = {".png", ".jpg", ".jpeg"}
