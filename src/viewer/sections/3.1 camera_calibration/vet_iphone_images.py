@@ -31,11 +31,11 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from calibrate import board_object_points, find_board, image_orientation, to_sensor, upright_size
-from exif import read_exif
-from settings import Settings as S
-from utils import check_dir
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from viewer.sections.calibrate import board_object_points, find_board, image_orientation, to_sensor, upright_size
+from viewer.sections.exif import read_exif
+from viewer.sections.settings import Settings as S
+from viewer.sections.utils import check_dir
 
 SENSOR_SIZE = tuple(S.image_sizes["iphone"])  # (width, height) as stored; coverage is counted here
 GRID_COLS, GRID_ROWS = S.vet_coverage_grid

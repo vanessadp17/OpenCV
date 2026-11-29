@@ -4,10 +4,10 @@ import cv2 as cv
 import numpy as np
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent
+REPO_ROOT = Path(__file__).resolve().parents[2]   # src/
 sys.path.insert(0, str(REPO_ROOT))
-from exif import read_exif
-from settings import Settings as S
+from viewer.sections.exif import read_exif
+from viewer.sections.settings import Settings as S
 
 
 # ------------------------------------------------------------ orientation

@@ -4,7 +4,7 @@
     uv run uvicorn viewer.app:app --app-dir src --reload
 
 The app is generic: create_app(sections) works for any list of Section objects
-(sections.py). Nothing is cached except thumbnails, so rerun a script and reload.
+(page.py). Nothing is cached except thumbnails, so rerun a script and reload.
 """
 import sys
 from functools import lru_cache
@@ -16,8 +16,8 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # src/ on the path
-from settings import Settings as S
-from viewer.sections import SECTIONS, Section
+from viewer.sections.settings import Settings as S
+from viewer.page import SECTIONS, Section
 from viewer.sources import Source
 
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")

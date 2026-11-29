@@ -4,9 +4,9 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from marker_detection import make_detector, check_marker
-from settings import Settings as S
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # src/ on the path
+from viewer.sections.marker_detection import make_detector, check_marker
+from viewer.sections.settings import Settings as S
 
 
 def redistort(pts: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray) -> np.ndarray:

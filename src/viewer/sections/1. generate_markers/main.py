@@ -5,8 +5,8 @@ import cv2 as cv
 from cv2 import aruco
 
 # settings.py lives one folder up (shared by all scripts)
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from settings import Settings as S
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from viewer.sections.settings import Settings as S
 
 MARKERS_DIR = S.markers_dir
 

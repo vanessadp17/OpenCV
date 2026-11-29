@@ -5,13 +5,13 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
-from calibrate import (board_object_points, find_board, image_orientation, load_calibration,
+from viewer.sections.calibrate import (board_object_points, find_board, image_orientation, load_calibration,
                        save_calibration, to_sensor, upright_size)
-from geometry import undistort
-from settings import Settings as S
-from utils import check_dir
+from viewer.sections.geometry import undistort
+from viewer.sections.settings import Settings as S
+from viewer.sections.utils import check_dir
 
 calib_data_path  = S.calib_dir
 check_dir(calib_data_path)

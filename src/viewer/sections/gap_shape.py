@@ -23,7 +23,7 @@ from typing import Callable
 import cv2 as cv
 import numpy as np
 
-from settings import Settings as S
+from viewer.sections.settings import Settings as S
 
 # 8-neighbourhood as (dy, dx), in ring order (N, NE, E, SE, S, SW, W, NW)
 _RING = [(-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1)]

@@ -4,12 +4,12 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
-from geometry import draw_scale
-from marker_detection import make_detector, check_marker
-from settings import Settings as S
-from utils import check_dir
+from viewer.sections.geometry import draw_scale
+from viewer.sections.marker_detection import make_detector, check_marker
+from viewer.sections.settings import Settings as S
+from viewer.sections.utils import check_dir
 
 INPUT_DIR = S.data_dir
 OUTPUT_DIR = S.data_detected_dir

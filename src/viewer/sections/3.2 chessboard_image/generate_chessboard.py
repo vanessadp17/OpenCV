@@ -17,8 +17,8 @@ Printing:
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from settings import Settings as S
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from viewer.sections.settings import Settings as S
 
 PT_PER_MM = 72 / 25.4
 

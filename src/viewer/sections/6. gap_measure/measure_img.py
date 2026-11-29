@@ -26,12 +26,12 @@ import cv2 as cv
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-REPO_ROOT = HERE.parent
+REPO_ROOT = HERE.parents[2]   # src/
 sys.path[:0] = [str(REPO_ROOT), str(HERE)]
-from calibrate import calibration_for_image
-from settings import Settings as S
-from geometry import draw_scale, marker_homography, plane_mm, redistort
-from gap_shape import analyse_gap
+from viewer.sections.calibrate import calibration_for_image
+from viewer.sections.settings import Settings as S
+from viewer.sections.geometry import draw_scale, marker_homography, plane_mm, redistort
+from viewer.sections.gap_shape import analyse_gap
 
 COCO_PATH = S.coco_dir
 INPUT_DIR = S.data_dir

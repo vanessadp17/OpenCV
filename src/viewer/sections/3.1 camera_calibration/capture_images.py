@@ -5,9 +5,9 @@ import cv2 as cv
 import os
 import re
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from settings import Settings as S
-from utils import check_dir
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from viewer.sections.settings import Settings as S
+from viewer.sections.utils import check_dir
 
 Chess_Board_Dimensions = S.chessboard_dim
 

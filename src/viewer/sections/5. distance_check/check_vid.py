@@ -6,10 +6,10 @@ from cv2 import aruco
 import numpy as np
 
 # marker_detection.py lives one folder up (shared by several scripts)
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from calibrate import load_calibration
-from marker_detection import make_detector, check_marker
-from settings import Settings as S
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from viewer.sections.calibrate import load_calibration
+from viewer.sections.marker_detection import make_detector, check_marker
+from viewer.sections.settings import Settings as S
 
 # load in the calibration data
 cam_mat, dist_coef, r_vectors, t_vectors = load_calibration()

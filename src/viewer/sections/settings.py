@@ -4,7 +4,7 @@ from cv2 import aruco
 import cv2 as cv
 
 # project root
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 class Settings:
@@ -17,7 +17,7 @@ class Settings:
     coco_dir = ROOT / "inputs" / "annotations" / "instances_default.json"
     gap_dir = ROOT / "outputs" / "aruco_gap_measure"
     img_exts = {".png", ".jpg", ".jpeg"}
-    images_path = ROOT / "src" / "3.1 camera_calibration" / "images"
+    images_path = ROOT / "src" / "viewer" / "sections" / "3.1 camera_calibration" / "images"
     font = cv.FONT_HERSHEY_PLAIN
     line = cv.LINE_AA
     out_decimals = 2               # decimal places of mm / px values saved to JSON
@@ -40,7 +40,7 @@ class Settings:
                                  # (image resolution only, NOT the printed size)
     marker_margin_cells = 6      # white quiet zone around the marker, in marker cells;
                                  # the detector needs it to find the black border
-    markers_dir = ROOT / "src" / "1. generate_markers" / "markers"
+    markers_dir = ROOT / "src" / "viewer" / "sections" / "1. generate_markers" / "markers"
     # ------------------------------------------------------------ 2. marker_detection
     yellow = (0, 255, 255)      # yellow = valid detection
     red = (0, 0, 255)           # red = rejected by the checks
@@ -51,7 +51,7 @@ class Settings:
     termination_criteria = (cv.TERM_CRITERIA_EPS + cv.TERM_CRITERIA_MAX_ITER, 30, 0.001)
     calib_device = "iphone"
     calib_data = f"MultiMatrix_{calib_device}"
-    calib_dir = ROOT / "src" / "4. calib_data"
+    calib_dir = ROOT / "src" / "viewer" / "sections" / "4. calib_data"
     green = (0, 255, 0)
     # (width, height) of the SENSOR frame = the image as stored, before EXIF rotation.
     # iPhone photos are stored 5712x4284 for both portrait and landscape shots; the EXIF
@@ -141,7 +141,7 @@ class Settings:
     vet_map_path = ROOT / "outputs" / "calib_coverage_iphone.png"
     vet_map_alpha = 0.35             # opacity of the red fill on uncovered regions
     # 3.2 chessboard_image/generate_chessboard.py: exact printable target (A4 landscape)
-    board_pdf_path = ROOT / "src" / "3.2 chessboard_image" / "Chessboard-A4-25mm-8x6.pdf"
+    board_pdf_path = ROOT / "src" / "viewer" / "sections" / "3.2 chessboard_image" / "Chessboard-A4-25mm-8x6.pdf"
     board_page_mm = (297.0, 210.0)   # A4 landscape (width, height)
     board_ruler_mm = 100.0           # scale-check bar, printed vertically right of the board
     board_ruler_tick_mm = 10.0       # tick spacing on that bar

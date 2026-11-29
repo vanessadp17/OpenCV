@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 import numpy as np
 
-from settings import Settings as S
+from viewer.sections.settings import Settings as S
 
 PDF_EXTS = {".pdf"}
 

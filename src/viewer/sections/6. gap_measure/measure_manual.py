@@ -6,10 +6,10 @@ from typing import Callable
 import cv2 as cv
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from calibrate import calibration_for_image
-from geometry import draw_scale, marker_homography, plane_mm
-from settings import Settings as S
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from viewer.sections.calibrate import calibration_for_image
+from viewer.sections.geometry import draw_scale, marker_homography, plane_mm
+from viewer.sections.settings import Settings as S
 
 WINDOW = "mode_2: pick point pairs"
 

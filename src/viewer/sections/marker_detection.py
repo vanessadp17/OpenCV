@@ -5,8 +5,8 @@ import cv2
 from cv2 import aruco
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from settings import Settings as S
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # src/ on the path
+from viewer.sections.settings import Settings as S
 
 
 def _params(refine: int) -> aruco.DetectorParameters:
