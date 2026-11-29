@@ -8,7 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from calibrate import calibration_for_image
-from geometry import draw_scale, undistort, marker_homography
+from geometry import draw_scale, marker_homography, plane_mm
 from settings import Settings
 
 WINDOW = "mode_2: pick point pairs"
@@ -288,9 +288,7 @@ def mode_2(
     def to_mm(line_pairs: list[Pair]) -> list[float]:
         """Gap in mm for each (p1, p2): undistort, map to the marker plane, measure."""
         flat = np.float32([p for pair in line_pairs for p in pair])
-        plane = cv.perspectiveTransform(
-            undistort(flat, cam_mat, dist_coef).reshape(-1, 1, 2), H
-        ).reshape(-1, 2, 2)
+        plane = plane_mm(flat, cam_mat, dist_coef, H).reshape(-1, 2, 2)
         return [float(d) for d in np.linalg.norm(plane[:, 0] - plane[:, 1], axis=1)]
 
     if pairs is None:

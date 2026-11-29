@@ -3,13 +3,15 @@
 For every annotated image:
 1. calibrate on the ArUco marker: a homography maps image pixels to mm on the
    marker plane (plus lens correction when the image matches the calibration size)
-2. split each gap polygon into arms and junctions (gap_shape.analyse_gap): straight,
-   diagonal, curved, L, T, H, +, X shapes; arms continuing straight through a
-   junction are one arm
-3. per arm: cross-sections edge to edge, perpendicular to that arm, outside the
-   junction zones; end-to-end length; per-side stats around each junction
-4. draw the overlay, arm centre lines, sections, junctions and labels; save the
-   image + JSON to Settings.model_dir and return the widths in mm
+2. split each gap polygon (image px) into arms and junctions (gap_shape.analyse_gap):
+   straight, diagonal, curved, L, T, H, +, X shapes; arms continuing straight through a
+   junction are one arm; centre lines re-centred between the polygon edges
+3. per arm: sections = two points on the polygon edges, perpendicular to the arm on
+   the marker plane, outside the junction zones; the line between them mapped to mm
+   exactly like the manual two-point tool; end-to-end length; per-side stats
+4. draw the overlay, centre lines, sections, junctions and short A1/A2 tags; the summary
+   and one line per arm go in a header band; save the image + JSON to
+   Settings.model_dir and return the widths in mm
 
 The gap must lie on (roughly) the same plane as the marker. Tunables: settings.py.
 
@@ -28,7 +30,7 @@ REPO_ROOT = HERE.parent
 sys.path[:0] = [str(REPO_ROOT), str(HERE)]
 from calibrate import calibration_for_image
 from settings import Settings
-from geometry import draw_scale, redistort, undistort, marker_homography
+from geometry import draw_scale, marker_homography, plane_mm, redistort
 from gap_shape import analyse_gap
 
 COCO_PATH = Settings.coco_dir
@@ -68,13 +70,48 @@ def _ipt(p) -> tuple[int, int]:
     return int(round(p[0])), int(round(p[1]))
 
 
+def _arm_line(arm: dict) -> str:
+    """Header line for one arm: id, orientation, length, width stats (+ per side)."""
+    st = arm["gap_mm"]
+    w = (f"w min {st['min']:.1f} / mean {st['mean']:.1f} / max {st['max']:.1f} mm (n={st['n']})"
+         if st else "no sections")
+    sides = ""
+    if len(arm["segments"]) > 1:
+        sides = " | per side: " + ", ".join(
+            f"{sg['from']}->{sg['to']} {sg['gap_mm']['mean']:.1f}" if sg["gap_mm"]
+            else f"{sg['from']}->{sg['to']} -" for sg in arm["segments"])
+    return f"A{arm['id']} {arm['orientation']}  L={arm['length_mm']:.0f} mm  {w}{sides}"
+
+
+def _header(out: np.ndarray, lines: list[tuple[str, tuple]], scale: float,
+            thickness: int) -> np.ndarray:
+    """Add a white band ABOVE the image with one text line per (text, colour).
+
+    One font size for all lines, shrunk until the widest line fits the image width.
+    """
+    S = Settings
+    s = S.gap_summary_scale * scale
+    max_w = out.shape[1] - S.gap_band_pad_px
+    while max(cv.getTextSize(t, S.font, s, thickness)[0][0] for t, _ in lines) > max_w:
+        s *= S.gap_font_shrink                             # shrink to fit narrow images
+    (_, th), base = cv.getTextSize("Ag", S.font, s, thickness)
+    row = th + base + int(S.gap_band_line_gap * th)
+    pad = S.gap_band_pad_px // 2
+    band = 2 * pad + row * len(lines)
+    out = cv.copyMakeBorder(out, band, 0, 0, 0, cv.BORDER_CONSTANT, value=S.gap_label_bg)
+    for i, (text, color) in enumerate(lines):
+        cv.putText(out, text, (pad, pad + th + i * row), S.font, s, color, thickness, S.line)
+    return out
+
+
 def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[dict],
                   marker: np.ndarray) -> np.ndarray:
-    """Overlay polygons, arm centre lines, sections, junctions and labels.
+    """Overlay polygons, arm centre lines, sections (two points + line between), junctions.
 
-    gaps: one dict per polygon with "arms" / "junctions" already in image px
-    (see measure_image). A summary band is added ABOVE the photo, so image y in the
-    saved file is shifted down by its height (stored as summary_band_px in the JSON).
+    gaps: one dict per polygon with "arms" / "junctions" in image px (see measure_image).
+    Arms are tagged "A1", "A2", ... on the image; their details go in a header band ABOVE
+    the photo together with the summary, so image y in the saved file is shifted down by
+    the band height (stored as summary_band_px in the JSON).
     """
     S = Settings
     out = frame.copy()
@@ -87,8 +124,16 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
     out = cv.addWeighted(overlay, S.gap_overlay_alpha, out, 1.0 - S.gap_overlay_alpha, 0)
     cv.polylines(out, [marker.astype(np.int32)], True, S.green, thickness, S.line)
 
+    arms = [arm for gap in gaps for arm in gap["arms"]]
+    colors = [S.gap_arm_colors[i % len(S.gap_arm_colors)] for i in range(len(arms))]
     tags, extremes, others, widths, j_types = [], [], [], [], Counter()
-    arm_no = 0
+
+    # 1. centre lines and junctions underneath ...
+    for arm, color in zip(arms, colors):
+        line = np.round(arm["polyline_px"]).astype(np.int32)
+        cv.polylines(out, [line], arm["closed"], color, S.gap_centre_line_px * thickness, S.line)
+        mid = _ipt(line[len(line) // 2])
+        tags.append((f"A{arm['id']}", (mid[0] + off, mid[1] - off), S.gap_tag_scale * scale, color))
     for gap in gaps:
         for j in gap["junctions"]:
             c = _ipt(j["centre_px"])
@@ -97,50 +142,36 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
             tags.append((j["type"], (c[0] + int(j["radius_px"]) + off, c[1]),
                          S.gap_tag_scale * scale, S.gap_junction_color))
             j_types[j["type"]] += 1
-        for arm in gap["arms"]:
-            color = S.gap_arm_colors[arm_no % len(S.gap_arm_colors)]
-            arm_no += 1
-            line = np.round(arm["polyline_px"]).astype(np.int32)
-            cv.polylines(out, [line], arm["closed"], color,
-                         S.gap_centre_line_px * thickness, S.line)
-            secs = arm["sections"]
-            for sec in secs:
-                p1, p2 = _ipt(sec["p1_px"]), _ipt(sec["p2_px"])
-                cv.line(out, p1, p2, S.green, thickness, S.line)
-                for p in (p1, p2):
-                    cv.circle(out, p, S.gap_point_radius * thickness, S.red, -1, S.line)
-            if arm["gap_mm"]:
-                mid = _ipt(line[len(line) // 2])
-                tags.append((f"A{arm['id']} {arm['orientation']} L={arm['length_mm']:.0f} mm "
-                             f"w={arm['gap_mm']['mean']:.1f} mm",
-                             (mid[0] + off, mid[1] - off), S.gap_tag_scale * scale, color))
-            # section labels: this arm's min and max first, then the rest
-            if secs:
-                ws = [s["gap_mm"] for s in secs]
-                first = {int(np.argmin(ws)), int(np.argmax(ws))}
-                for i, sec in enumerate(secs):
-                    right = max(_ipt(sec["p1_px"]), _ipt(sec["p2_px"]))
-                    lab = (f"{sec['gap_mm']:.1f}", (right[0] + off, right[1] + off // 2),
-                           S.gap_label_scale * scale, S.blue)
-                    (extremes if i in first else others).append(lab)
-                widths += ws
+
+    # 2. ... then every section's line between its two points, points on top
+    for arm in arms:
+        secs = arm["sections"]
+        for sec in secs:
+            cv.line(out, _ipt(sec["p1_px"]), _ipt(sec["p2_px"]), S.green, thickness, S.line)
+        for sec in secs:
+            for p in (sec["p1_px"], sec["p2_px"]):
+                cv.circle(out, _ipt(p), S.gap_point_radius * thickness, S.red, -1, S.line)
+        # section labels: this arm's min and max first, then the rest
+        if secs:
+            ws = [sec["gap_mm"] for sec in secs]
+            first = {int(np.argmin(ws)), int(np.argmax(ws))}
+            for i, sec in enumerate(secs):
+                right = max(_ipt(sec["p1_px"]), _ipt(sec["p2_px"]))
+                lab = (f"{sec['gap_mm']:.1f}", (right[0] + off, right[1] + off // 2),
+                       S.gap_label_scale * scale, S.blue)
+                (extremes if i in first else others).append(lab)
+            widths += ws
 
     _place_labels(out, tags + extremes + others, thickness)
 
-    if widths:
-        g = np.array(widths)
-        arms_txt = ", ".join(f"{t}x{n}" for t, n in sorted(j_types.items())) or "none"
-        text = (f"{arm_no} arms | junctions: {arms_txt} | width min {g.min():.1f} / "
-                f"mean {g.mean():.1f} / max {g.max():.1f} mm (n={len(g)})")
-        s = S.gap_summary_scale * scale
-        while cv.getTextSize(text, S.font, s, thickness)[0][0] > out.shape[1] - S.gap_band_pad_px:
-            s *= S.gap_font_shrink                         # shrink to fit narrow images
-        (_, th), base = cv.getTextSize(text, S.font, s, thickness)
-        band = th + base + S.gap_band_pad_px
-        pad = S.gap_band_pad_px // 2
-        out = cv.copyMakeBorder(out, band, 0, 0, 0, cv.BORDER_CONSTANT, value=S.gap_label_bg)
-        cv.putText(out, text, (pad, pad + th), S.font, s, S.red, thickness, S.line)
-    return out
+    if not widths:
+        return out
+    g = np.array(widths)
+    j_txt = ", ".join(f"{t}x{n}" for t, n in sorted(j_types.items())) or "none"
+    lines = [(f"{len(arms)} arms | junctions: {j_txt} | width min {g.min():.1f} / "
+              f"mean {g.mean():.1f} / max {g.max():.1f} mm (n={len(g)})", S.red)]
+    lines += [(_arm_line(arm), color) for arm, color in zip(arms, colors)]
+    return _header(out, lines, scale, thickness)
 
 
 # ------------------------------------------------------------------ main step
@@ -172,8 +203,7 @@ def measure_image(
     H_inv = np.linalg.inv(H)
 
     def px_to_mm(pts):
-        und = undistort(pts, cam_mat, dist_coef).reshape(-1, 1, 2)
-        return cv.perspectiveTransform(und, H).reshape(-1, 2).astype(np.float64)
+        return plane_mm(pts, cam_mat, dist_coef, H)
 
     def mm_to_px(pts):
         und = cv.perspectiveTransform(np.float64(pts).reshape(-1, 1, 2), H_inv).reshape(-1, 2)
@@ -188,30 +218,24 @@ def measure_image(
             print(f"{image_path.name}: annotation {ann['id']} is RLE, skipped")
             continue
         for poly in ann["segmentation"]:          # a COCO annotation may have several parts
-            poly_px = np.float32(poly).reshape(-1, 2)
-            gap = analyse_gap(px_to_mm(poly_px), n, mm_to_px)
+            poly_px = np.float64(poly).reshape(-1, 2)
+            gap = analyse_gap(poly_px, n, px_to_mm, mm_to_px)
 
-            junctions = []
-            for j in gap["junctions"]:
-                c_px = mm_to_px([j["centre_mm"]])[0]
-                edge_px = mm_to_px([j["centre_mm"] + np.array([j["radius_mm"], 0.0])])[0]
-                junctions.append({"id": j["id"], "type": j["type"], "degree": j["degree"],
-                                  "centre_px": r2(c_px), "centre_mm": r2(j["centre_mm"]),
-                                  "radius_mm": round(j["radius_mm"], Settings.out_decimals),
-                                  "radius_px": float(np.linalg.norm(edge_px - c_px))})
+            junctions = [{"id": j["id"], "type": j["type"], "degree": j["degree"],
+                          "centre_px": r2(j["centre_px"]), "centre_mm": r2(j["centre_mm"]),
+                          "radius_mm": round(j["radius_mm"], Settings.out_decimals),
+                          "radius_px": float(j["radius_px"])}
+                         for j in gap["junctions"]]
             arms = []
             for arm in gap["arms"]:
-                secs = []
-                for a_mm, b_mm, w, seg in arm["sections"]:
-                    p1, p2 = mm_to_px([a_mm, b_mm])
-                    secs.append({"p1_px": r2(p1), "p2_px": r2(p2), "p1_mm": r2(a_mm),
-                                 "p2_mm": r2(b_mm), "gap_mm": round(w, Settings.out_decimals), "segment": seg})
-                arms.append({"id": arm["id"], "orientation": arm["orientation"],
-                             "closed": arm["closed"], "length_mm": arm["length_mm"],
-                             "ends": arm["ends"], "through": arm["through"],
-                             "gap_mm": arm["gap_mm"], "segments": arm["segments"],
-                             "sections": secs,
-                             "polyline_px": mm_to_px(arm["polyline_mm"])})
+                secs = [{"p1_px": r2(sc["p1_px"]), "p2_px": r2(sc["p2_px"]),
+                         "p1_mm": r2(sc["p1_mm"]), "p2_mm": r2(sc["p2_mm"]),
+                         "gap_mm": round(sc["gap_mm"], Settings.out_decimals),
+                         "segment": sc["segment"]} for sc in arm["sections"]]
+                arms.append({**{k: arm[k] for k in ("id", "orientation", "closed", "length_mm",
+                                                    "ends", "through", "gap_mm", "segments",
+                                                    "polyline_px")},
+                             "sections": secs})
             polygons_px.append(poly_px)
             gaps_px.append({"arms": arms, "junctions": junctions})
 
@@ -229,16 +253,7 @@ def measure_image(
             jt = ", ".join(f"#{j['id']} {j['type']}" for j in junctions) or "none"
             print(f"{image_path.name}: annotation {ann['id']}: {len(arms)} arms, junctions: {jt}")
             for a in arms:
-                st = a["gap_mm"]
-                w_txt = (f"min {st['min']:.1f} / mean {st['mean']:.1f} / max {st['max']:.1f} mm "
-                         f"({st['n']} sections)") if st else "no sections"
-                sides = ""
-                if len(a["segments"]) > 1:
-                    sides = " | per side: " + ", ".join(
-                        f"{s['from']}->{s['to']} {s['gap_mm']['mean']:.1f}" if s["gap_mm"]
-                        else f"{s['from']}->{s['to']} -" for s in a["segments"])
-                print(f"   A{a['id']} {a['orientation']:10s} L={a['length_mm']:.0f} mm  "
-                      f"width {w_txt}{sides}")
+                print(f"   {_arm_line(a)}")
 
     annotated = annotate_gaps(frame, polygons_px, gaps_px, marker)
     out_dir.mkdir(parents=True, exist_ok=True)

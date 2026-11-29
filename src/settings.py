@@ -160,10 +160,11 @@ class Settings:
     gap_category = "gap"           # COCO category name of gap polygons
     gap_sections = 50              # cross-sections per annotation, shared by its arms (--n)
 
-    # gap_shape.py: mask used to find arms / junctions (widths come from the exact polygon)
-    gap_mask_px_per_width = 12     # mask px across the gap (sets the mm -> px resolution)
-    gap_mask_res_min = 1.0         # px/mm, lower clamp of that resolution
-    gap_mask_res_max = 40.0        # px/mm, upper clamp
+    # gap_shape.py: mask used to find arms / junctions (widths come from the exact polygon
+    # in image px; only each section's two end points are mapped to mm)
+    gap_mask_px_per_width = 12     # mask px across the gap (sets the image px -> mask px scale)
+    gap_mask_res_min = 0.25        # mask px per image px, lower clamp of that scale
+    gap_mask_res_max = 4.0         # mask px per image px, upper clamp (upsamples thin gaps)
     gap_mask_max_side = 4000       # px; mask side cap (float distance transform <= 64 MB)
     gap_mask_min_width_px = 4      # px; warn when the gap is thinner than this in the mask
     gap_mask_margin_px = 4         # px; empty border around the polygon in the mask
@@ -172,6 +173,8 @@ class Settings:
                                    # erases anti-diagonal arms, e.g. one stroke of an X)
     gap_resample_per_width = 4     # centre-line points per gap width
     gap_smooth_window = 1.0        # × gap width; centre-line smoothing half-window
+    gap_recentre_iters = 2         # passes moving the centre line midway between the polygon edges
+    gap_recentre_smooth = 0.5      # × gap width; smoothing half-window after each re-centre pass
 
     # gap_shape.py: arms, corners, junctions (lengths are in multiples of the gap width)
     gap_spur_factor = 1.5          # open branch shorter than this × width = thinning artefact
@@ -193,6 +196,7 @@ class Settings:
     gap_label_offset = 8           # × line thickness; label distance from its point
     gap_label_pad_px = 4           # white box padding around labels
     gap_band_pad_px = 20           # summary band padding
+    gap_band_line_gap = 0.5        # × text height; space between header lines (summary + one per arm)
     gap_centre_line_px = 1         # × line thickness; arm centre-line thickness
     gap_point_radius = 1           # × line thickness; section end-point radius
     gap_label_bg = (255, 255, 255)       # BGR; label boxes + summary band background

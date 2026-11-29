@@ -53,3 +53,12 @@ def marker_homography(
             H = cv.getPerspectiveTransform(undistort(pts, cam_mat, dist_coef), plane_mm)
             return H, pts
     return None
+
+def plane_mm(pts: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray,
+             H: np.ndarray) -> np.ndarray:
+    """Raw image pixels (N, 2) -> mm on the marker plane: undistort, then the marker homography.
+
+    The one px -> mm mapping used by every gap measurement (manual pairs and model sections).
+    """
+    und = undistort(pts, cam_mat, dist_coef).reshape(-1, 1, 2).astype(np.float64)
+    return cv.perspectiveTransform(und, H).reshape(-1, 2)
