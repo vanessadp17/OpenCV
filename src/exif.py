@@ -6,6 +6,7 @@ _EXIF_IFD = 0x8769
 _TAGS = {
     0x010F: "Make",
     0x0110: "Model",
+    0x0112: "Orientation",            # 1 / 3 / 6 / 8: how to rotate the stored sensor image to display it
     0x920A: "FocalLength",            # mm, real focal length of the lens
     0xA405: "FocalLengthIn35mmFilm",  # mm, 35 mm equivalent (changes with digital zoom)
     0xA434: "LensModel",              # e.g. "iPhone 15 back camera 6.765mm f/1.78"
@@ -33,7 +34,7 @@ def _read_ifd(tiff: bytes, offset: int, bo: str) -> dict[int, object]:
 
 
 def read_exif(path: str | Path) -> dict[str, object]:
-    """Make / Model / LensModel / FocalLength(In35mmFilm) of a JPEG, {} if it has no EXIF."""
+    """Make / Model / Orientation / LensModel / FocalLength(In35mmFilm) of a JPEG, {} if it has no EXIF."""
     data = Path(path).read_bytes()
     if data[:2] != b"\xff\xd8":
         return {}

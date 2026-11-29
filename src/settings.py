@@ -49,16 +49,26 @@ class Settings:
     checker_board_dim = (8, 6)
     checker_square_mm = 25
     termination_criteria = (cv.TERM_CRITERIA_EPS + cv.TERM_CRITERIA_MAX_ITER, 30, 0.001)
-    calib_device = "webcam"
+    calib_device = "iphone"
     calib_data = f"MultiMatrix_{calib_device}"
     calib_dir = ROOT / "src" / "4. calib_data"
     green = (0, 255, 0)
+    # (width, height) of the SENSOR frame = the image as stored, before EXIF rotation.
+    # iPhone photos are stored 5712x4284 for both portrait and landscape shots; the EXIF
+    # Orientation tag says how to turn them. Calibration runs in this frame and K / D are
+    # rotated to each photo's orientation when measuring (calibrate.calibration_for_image)
     image_sizes = {
         "webcam" : (1920, 1080),
-        "iphone" : (4284, 5712),
+        "iphone" : (5712, 4284),
         "app" : (377, 495),
     }
     calib_image_size = image_sizes[calib_device]
+    orientation_names = {           # EXIF Orientation -> how the phone was held
+        1: "landscape",
+        3: "landscape (flipped)",
+        6: "portrait",
+        8: "portrait (flipped)",
+    }
     lens_shift_samples = 50          # points per image edge when measuring distortion shift
     lens_shift_negligible_px = 0.5   # px at calib_ref_width; max undistortion shift below this -> lens correction not needed
 
@@ -96,6 +106,18 @@ class Settings:
     # calibration_script.py: distortion check
     calib_edge_frac = 0.10           # warn if no corner gets within this fraction of the image edge
 
+    # calibration_script.py: portrait vs landscape check. With enough shots of each, both
+    # subsets are calibrated alone, then: does each group's K, D fit the OTHER group's photos
+    # (cross-fit), and how much does the combined calibration change the board distance vs a
+    # group's own (effect)? OpenCV's sigma assumes a perfect model and overstates differences,
+    # so it is printed for information only (docs/research/combined-iphone-calibration.md)
+    calib_orient_min_images = 8      # images needed in each orientation group for the check
+    calib_orient_crossfit_px = 0.05  # px at calib_ref_width; max extra median per-image RMS when a
+                                     # group's photos are fitted with the other group's K, D
+                                     # (current data 0.01-0.03, old low-tilt data ~0.07). Absolute,
+                                     # not a ratio: a very low own RMS makes any ratio look large
+    calib_orient_dist_pct = 0.5      # %; max median |distance change| combined vs own calibration
+
     # vet_iphone_images.py: vet native iPhone photos before calibration
     iphone_inbox_dir = images_path / "iphone_inbox"         # drop AirDropped photos here
     iphone_accepted_dir = images_path / "iphone"            # = calibration input
@@ -114,6 +136,7 @@ class Settings:
     vet_min_images = 15              # accepted images wanted
     vet_min_tilted = 4               # tilted shots wanted
     vet_min_close = 3                # close shots wanted
+    vet_min_per_orientation = 6      # accepted shots wanted held portrait AND landscape
     vet_map_max_side = 1000          # px; longest side of the saved coverage map
     vet_map_path = ROOT / "outputs" / "calib_coverage_iphone.png"
     vet_map_alpha = 0.35             # opacity of the red fill on uncovered regions

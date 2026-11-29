@@ -7,7 +7,7 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-from calibrate import load_calibration
+from calibrate import calibration_for_image
 from geometry import draw_scale
 from marker_detection import make_detector, check_marker
 from settings import Settings
@@ -21,18 +21,16 @@ SHOW = "--show" in sys.argv               # `uv run main_img.py --show` to previ
 check_dir(INPUT_DIR)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# load in the calibration data
-cam_mat, dist_coef, r_vectors, t_vectors = load_calibration()
-
 MARKER_SIZE = Settings.marker_length_mm
 # detect the marker
 detector = make_detector()
 
 
-def calculate_distance(corners: np.ndarray) -> float | None:
+def calculate_distance(corners: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray) -> float | None:
     """Straight-line distance (mm) from the camera to the marker centre.
 
     corners: the 4 detected corners, shape (4, 2), in ArUco order.
+    cam_mat, dist_coef: calibration in this image's orientation (calibration_for_image).
     Returns None if the pose could not be estimated.
     """
     _, tVec, _ = aruco.estimatePoseSingleMarkers(
@@ -50,6 +48,17 @@ def process_image(path: Path) -> None:
         return
     gray_frame = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
 
+    # K, D rotated to this photo's orientation (portrait / landscape)
+    img_size = (frame.shape[1], frame.shape[0])
+    cam_mat, dist_coef, size_ok = calibration_for_image(path, img_size)
+    if not size_ok:
+        # lens correction of another camera / resolution moves points wrongly; K is not
+        # this camera's either, so the distance is only a rough estimate
+        calib_w, calib_h = Settings.calib_image_size
+        print(f"{path.name}: {img_size[0]}x{img_size[1]} != calibration {calib_w}x{calib_h} "
+              "in any orientation, lens correction skipped, distance unreliable")
+        dist_coef = np.zeros_like(dist_coef)
+
     marker_corners, marker_IDs, _ = detector.detectMarkers(gray_frame)
     if marker_IDs is None:
         print(f"{path.name}: no markers")
@@ -65,7 +74,7 @@ def process_image(path: Path) -> None:
         top_left, top_right, bottom_right, bottom_left = pts.astype(int)
 
         if ok:
-            distance = calculate_distance(corners)
+            distance = calculate_distance(corners, cam_mat, dist_coef)
             label = f"id: {ids[0]} Dist: {distance:.0f} mm"
             print(f"{path.name}: id {ids[0]} -> {distance:.0f} mm")
         else:

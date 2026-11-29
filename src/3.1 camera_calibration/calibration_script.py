@@ -7,7 +7,8 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-from calibrate import board_object_points, find_board, load_calibration, save_calibration
+from calibrate import (board_object_points, find_board, image_orientation, load_calibration,
+                       save_calibration, to_sensor, upright_size)
 from geometry import undistort
 from settings import Settings
 from utils import check_dir
@@ -37,6 +38,8 @@ if not files:
     raise SystemExit(f'No {sorted(Settings.img_exts)} images in "{image_dir_path}".')
 
 found_files = []    # images where the board was found, same order as the points
+orientations = []   # EXIF orientation of each found image (1 / 3 landscape, 6 / 8 portrait)
+any_exif = False    # any image with an EXIF orientation tag (phone photos)
 
 for file in files:
     imagePath = os.path.join(image_dir_path, file)
@@ -45,22 +48,29 @@ for file in files:
     if image is None:
         print(f"{file}: could not be read, skipped")
         continue
-    # all images must share one size/orientation, the camera matrix is only valid for it
+    # imread returns the photo upright (EXIF applied). Portrait and landscape shots of the same
+    # camera mode are the same sensor image turned, so both are accepted
     size = image.shape[1::-1]   # (width, height)
-    if size != tuple(Settings.calib_image_size):
-        print(f"{file}: size {size} != {Settings.calib_image_size} (wrong orientation?), skipped")
+    orientation, from_exif = image_orientation(imagePath, size)
+    if size != upright_size(orientation, Settings.calib_image_size):
+        print(f"{file}: size {size} != {Settings.calib_image_size} in any orientation "
+              "(other camera / photo mode?), skipped")
         continue
     grayScale = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
+    # detect upright (keeps the corner numbering consistent, see calibrate._canonical_order):
     # downscaled detection + full-res refinement ("sb" or "subpix", see Settings.calib_corner_method)
     corners = find_board(grayScale)
     if corners is None:
         print(f"{file}: board not found, skipped")
         continue
 
+    # calibrate in the sensor frame: corners of every orientation land in one frame
     obj_points_3D.append(obj_3D)
-    img_points_2D.append(corners)
+    img_points_2D.append(to_sensor(corners, orientation, Settings.calib_image_size))
     found_files.append(file)
-    print(f"{file}: board found")
+    orientations.append(orientation)
+    any_exif |= from_exif
+    print(f"{file}: board found ({Settings.orientation_names[orientation]})")
 print(f"\nBoard found in {len(found_files)} of {len(files)} images "
       f'(corner method "{Settings.calib_corner_method}")')
 if not found_files:
@@ -111,6 +121,10 @@ while True:
     del keep[worst]
 print(f"calibrated with {len(keep)} of {len(found_files)} images"
       f"{' (board shape estimated too)' if S.calib_release_object else ''}")
+portrait = [i for i in keep if orientations[i] in (6, 8)]
+landscape = [i for i in keep if orientations[i] in (1, 3)]
+print(f"  {len(portrait)} portrait, {len(landscape)} landscape (all calibrated in the "
+      f"{W}x{H} sensor frame)")
 
 
 def at_ref(px: float) -> str:
@@ -181,6 +195,84 @@ if max(data_shift, border_shift) < S.lens_shift_negligible_px * px_scale:
 else:
     print("Lens distortion is significant, keep lens correction on")
 
+def calibrate_on_board(idx):
+    """K, D, intrinsics std-dev of a subset, with the board held at the joint estimate.
+
+    Holding the board fixed means only K, D differ between subsets, so their fits compare
+    fairly (a per-subset board estimate would absorb part of the K difference).
+    """
+    pts3d = [np.float32(board)] * len(idx)
+    _, K, D, _, _, std_in, _, _ = cv.calibrateCameraExtended(
+        pts3d, [img_points_2D[i] for i in idx], tuple(S.calib_image_size),
+        mtx.copy(), dist.copy(), flags=cv.CALIB_USE_INTRINSIC_GUESS,
+    )
+    return K, D, std_in.ravel()[:4]
+
+
+def pose_fit(K, D, idx):
+    """Per-image reprojection RMS (px) and board distance |tvec| (mm) with a fixed K, D."""
+    rms, dist_mm = [], []
+    for i in idx:
+        _, rv, tv = cv.solvePnP(np.float32(board), img_points_2D[i], K, D)
+        proj, _ = cv.projectPoints(np.float32(board), rv, tv, K, D)
+        rms.append(np.sqrt(np.mean(np.sum((proj - img_points_2D[i]) ** 2, axis=-1))))
+        dist_mm.append(np.linalg.norm(tv))
+    return np.array(rms), np.array(dist_mm)
+
+
+# Portrait vs landscape: the lens model is the same in theory, but an iPhone's OIS / sensor
+# shift could settle a little differently with gravity. Calibrate each group alone, then ask
+# (1) cross-fit: does each group's K, D fit the other group's photos about as well as its own?
+# (2) effect: how much does the combined calibration change the board distance (the distance
+# check is the measurement most sensitive to K; the gap measure is far less sensitive)?
+n_min = S.calib_orient_min_images
+if min(len(portrait), len(landscape)) >= n_min:
+    groups = {"portrait": portrait, "landscape": landscape}
+    own = {name: calibrate_on_board(idx) for name, idx in groups.items()}
+    (Kp, _, sp), (Kl, _, sl) = own["portrait"], own["landscape"]
+    vp = np.array([Kp[0, 0], Kp[1, 1], Kp[0, 2], Kp[1, 2]])
+    vl = np.array([Kl[0, 0], Kl[1, 1], Kl[0, 2], Kl[1, 2]])
+    sigmas = np.abs(vp - vl) / np.sqrt(sp ** 2 + sl ** 2)
+    print("\nPortrait vs landscape (sensor frame, each group calibrated alone on the joint board)")
+    print("  info only (OpenCV's sigma assumes a perfect model, it overstates differences):")
+    for name, a, b, k in zip(("fx", "fy", "cx", "cy"), vp, vl, sigmas):
+        print(f"    {name}: {a:.1f} vs {b:.1f}  diff {a - b:+.1f} px = {k:.1f} sigma")
+
+    fit_lim, dist_lim = S.calib_orient_crossfit_px, S.calib_orient_dist_pct
+    crossfit_ok = effect_ok = True
+    effects = {}
+    print(f"  cross-fit (median per-image RMS, own K vs other group's K; limit +{fit_lim} px "
+          f"at {S.calib_ref_width} px width):")
+    for name, idx in groups.items():
+        other = "landscape" if name == "portrait" else "portrait"
+        rms_own, d_own = pose_fit(*own[name][:2], idx)
+        rms_other, _ = pose_fit(*own[other][:2], idx)
+        _, d_joint = pose_fit(mtx, dist, idx)
+        extra = (np.median(rms_other) - np.median(rms_own)) / px_scale   # px at calib_ref_width
+        change = np.abs(d_joint / d_own - 1) * 100
+        crossfit_ok &= extra <= fit_lim
+        effect_ok &= np.median(change) <= dist_lim
+        effects[name] = (change, np.abs(d_joint - d_own))
+        print(f"    {name} photos: {np.median(rms_own):.3f} px own, {np.median(rms_other):.3f} px "
+              f"with {other} K -> {extra:+.3f} px at {S.calib_ref_width} px width")
+    print(f"  effect of the combined calibration on board distance (limit {dist_lim} % median):")
+    for name, (change, diff_mm) in effects.items():
+        print(f"    {name} photos: median {np.median(change):.2f} % ({np.median(diff_mm):.1f} mm), "
+              f"max {change.max():.2f} % ({diff_mm.max():.1f} mm)")
+
+    if crossfit_ok and effect_ok:
+        print("  one calibration is valid for both orientations")
+    if not crossfit_ok:
+        print(f"  cross-fit > +{fit_lim} px: the groups need different K. Usually too little board "
+              "tilt or very different distances per group: shoot more 40-60 deg tilted shots in "
+              "both orientations, at mixed distances, and run again")
+    if not effect_ok:
+        print(f"  combined calibration changes the distance by > {dist_lim} %: if it stays after "
+              "re-shooting, shoot the marker photos in one orientation only")
+elif any_exif:                 # phone photos: say why the check did not run
+    print(f"\nPortrait vs landscape check skipped: needs >= {n_min} images of each "
+          f"(have {len(portrait)} portrait, {len(landscape)} landscape)")
+
 if ret < rms_good:
     print("Calibration quality: good")
 elif ret < rms_ok:
@@ -189,7 +281,7 @@ else:
     print("Calibration quality: poor, remove the flagged images and run again")
 
 print("dumping the data into one files using numpy ")
-save_calibration((mtx, dist, rvecs, tvecs))
+save_calibration((mtx, dist, rvecs, tvecs), exif_oriented=any_exif)
 
 print("-------------------------------------------")
 

@@ -115,11 +115,11 @@
 
     {% elif src.kind == "calibration" %}
       <div class="scroll"><table>
-        <tr><th>file</th><th>fx</th><th>fy</th><th>cx</th><th>cy</th><th>distortion (k1, k2, p1, p2, k3)</th><th>views</th><th>saved</th></tr>
+        <tr><th>file</th><th>fx</th><th>fy</th><th>cx</th><th>cy</th><th>distortion (k1, k2, p1, p2, k3)</th><th>views</th><th>frame</th><th>saved</th></tr>
         {% for it in src["items"] %}
-          {% if it.error %}<tr><td>{{ it.name }}</td><td colspan="7" class="error">{{ it.error }}</td></tr>
+          {% if it.error %}<tr><td>{{ it.name }}</td><td colspan="8" class="error">{{ it.error }}</td></tr>
           {% else %}<tr><td>{{ it.name }}</td><td>{{ it.fx }}</td><td>{{ it.fy }}</td><td>{{ it.cx }}</td><td>{{ it.cy }}</td>
-            <td>{{ it.dist }}</td><td>{{ it.views if it.views is not none else "–" }}</td><td>{{ it.mtime }}</td></tr>{% endif %}
+            <td>{{ it.dist }}</td><td>{{ it.views if it.views is not none else "–" }}</td><td>{{ it.frame }}</td><td>{{ it.mtime }}</td></tr>{% endif %}
         {% endfor %}
       </table></div>
     {% endif %}

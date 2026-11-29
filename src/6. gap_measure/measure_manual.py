@@ -7,16 +7,11 @@ import cv2 as cv
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from calibrate import load_calibration
+from calibrate import calibration_for_image
 from geometry import draw_scale, undistort, marker_homography
 from settings import Settings
 
 WINDOW = "mode_2: pick point pairs"
-
-# (width, height) of the images MultiMatrix.npz was calibrated on
-# (3.1 camera_calibration/images). Lens correction is only valid for images from
-# that camera at that size; update this if you re-calibrate at another resolution.
-CALIB_IMAGE_SIZE = Settings.calib_image_size
 
 Point = tuple[float, float]
 Pair = tuple[Point, Point]
@@ -273,15 +268,16 @@ def mode_2(
         return None
     gray = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
 
-    cam_mat, dist_coef, _, _ = load_calibration()
+    # K, D rotated to this photo's orientation (portrait / landscape).
     # Lens correction from another camera/resolution moves points to wrong places
     # (e.g. a 3024x4032 phone photo gave 178 mm instead of ~2.7 mm). Without it,
     # the marker homography still corrects scale and perspective.
     img_size = (frame.shape[1], frame.shape[0])
-    lens_correction = img_size == CALIB_IMAGE_SIZE
+    cam_mat, dist_coef, lens_correction = calibration_for_image(image_path, img_size)
     if not lens_correction:
+        calib_w, calib_h = Settings.calib_image_size
         print(f"{image_path.name}: {img_size[0]}x{img_size[1]} != calibration "
-              f"{CALIB_IMAGE_SIZE[0]}x{CALIB_IMAGE_SIZE[1]}, lens correction skipped")
+              f"{calib_w}x{calib_h} in any orientation, lens correction skipped")
         dist_coef = np.zeros_like(dist_coef)   # undistortPoints becomes a no-op
     calib = marker_homography(gray, cam_mat, dist_coef)
     if calib is None:

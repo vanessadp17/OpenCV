@@ -158,6 +158,8 @@ class Calibration(Source):
                 with np.load(p) as z:                    # keys as in calibrate.save_calibration
                     K, D = z["camMatrix"], z["distCoef"].ravel()
                     views = len(z["rVector"]) if "rVector" in z.files else None
+                    frame = (f"{str(z['frame'])} {'x'.join(str(v) for v in z['sensorSize'])}"
+                             if "frame" in z.files else "legacy (no orientation info)")
             except (OSError, KeyError, ValueError) as e:
                 items.append({"name": p.name, "mtime": _mtime(p), "error": str(e)})
                 continue
@@ -166,5 +168,6 @@ class Calibration(Source):
                 "fx": f"{K[0, 0]:.1f}", "fy": f"{K[1, 1]:.1f}",
                 "cx": f"{K[0, 2]:.1f}", "cy": f"{K[1, 2]:.1f}",
                 "dist": ", ".join(f"{v:.4g}" for v in D),
+                "frame": frame,
             })
         return self._base(items)

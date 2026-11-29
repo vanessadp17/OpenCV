@@ -26,7 +26,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 sys.path[:0] = [str(REPO_ROOT), str(HERE)]
-from calibrate import load_calibration
+from calibrate import calibration_for_image
 from settings import Settings
 from geometry import draw_scale, redistort, undistort, marker_homography
 from gap_shape import analyse_gap
@@ -35,7 +35,6 @@ COCO_PATH = Settings.coco_dir
 INPUT_DIR = Settings.data_dir
 OUTPUT_DIR = Settings.model_dir
 SHOW = "--show" in sys.argv           # preview each result: any key = next, q = quit
-CALIB_IMAGE_SIZE = Settings.calib_image_size
 
 
 # ------------------------------------------------------------------ drawing
@@ -156,12 +155,13 @@ def measure_image(
         return None
     gray = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
 
-    cam_mat, dist_coef, _, _ = load_calibration()
+    # K, D rotated to this photo's orientation (portrait / landscape)
     img_size = (frame.shape[1], frame.shape[0])
-    lens_correction = img_size == CALIB_IMAGE_SIZE
+    cam_mat, dist_coef, lens_correction = calibration_for_image(image_path, img_size)
     if not lens_correction:
+        calib_w, calib_h = Settings.calib_image_size
         print(f"{image_path.name}: {img_size[0]}x{img_size[1]} != calibration "
-              f"{CALIB_IMAGE_SIZE[0]}x{CALIB_IMAGE_SIZE[1]}, lens correction skipped")
+              f"{calib_w}x{calib_h} in any orientation, lens correction skipped")
         dist_coef = np.zeros_like(dist_coef)
 
     calib = marker_homography(gray, cam_mat, dist_coef)

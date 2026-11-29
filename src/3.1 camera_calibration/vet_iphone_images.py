@@ -14,7 +14,9 @@ Shooting checklist:
   - Photo mode at 1x. Settings > Camera > Macro Control ON, then turn the macro
     toggle off in the Camera app, so iOS does not switch to the ultra-wide lens up close.
     No Portrait mode, Live Photo off
-  - same orientation every time (portrait, 4284x5712)
+  - shoot BOTH portrait and landscape (marker photos may be either). They are the same
+    5712x4284 sensor image turned, so they go into one calibration; with enough of each,
+    calibration_script.py also checks that both orientations give the same camera
   - whole board in frame, sharp (tap the board to focus, hold still)
   - keep the board roughly upright in the photo (tilt it, but don't turn it more than
     ~45 deg in the image plane), so the corners get the same numbering in every photo
@@ -30,13 +32,13 @@ import cv2 as cv
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from calibrate import board_object_points, find_board
+from calibrate import board_object_points, find_board, image_orientation, to_sensor, upright_size
 from exif import read_exif
 from settings import Settings
 from utils import check_dir
 
 S = Settings
-IMAGE_SIZE = tuple(S.image_sizes["iphone"])  # (width, height)
+SENSOR_SIZE = tuple(S.image_sizes["iphone"])  # (width, height) as stored; coverage is counted here
 GRID_COLS, GRID_ROWS = S.vet_coverage_grid
 REGION_NAMES = {                              # names for a 3x3 grid, fallback "cell (c, r)"
     (0, 0): "top-left", (1, 0): "top", (2, 0): "top-right",
@@ -79,9 +81,11 @@ def analyse(path: Path) -> dict:
     if image is None:
         return info | {"reason": "could not be read"}
     size = image.shape[1::-1]
-    if size != IMAGE_SIZE:
-        return info | {"reason": f"size {size[0]}x{size[1]} != {IMAGE_SIZE[0]}x{IMAGE_SIZE[1]} "
-                                 "(landscape shot or not the 1x 24 MP photo mode?)"}
+    orientation, _ = image_orientation(path, size)
+    info["orientation"] = orientation
+    if size != upright_size(orientation, SENSOR_SIZE):
+        return info | {"reason": f"size {size[0]}x{size[1]} is not {SENSOR_SIZE[0]}x{SENSOR_SIZE[1]} "
+                                 "in any orientation (not the 1x 24 MP photo mode?)"}
     gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
     corners = find_board(gray, method="subpix")   # fast; calibration re-detects with its own method
     if corners is None:
@@ -89,7 +93,7 @@ def analyse(path: Path) -> dict:
     pts = corners.reshape(-1, 2)
 
     edge_px = cv.estimateChessboardSharpness(gray, S.checker_board_dim, corners)[0][0]
-    w, h = IMAGE_SIZE
+    w, h = size
     area_frac = cv.contourArea(cv.convexHull(pts)) / (w * h)
 
     # tilt between board normal and camera axis, with a rough focal length guess
@@ -99,15 +103,17 @@ def analyse(path: Path) -> dict:
     R, _ = cv.Rodrigues(rvec)
     tilt = float(np.degrees(np.arccos(min(1.0, abs(R[2, 2])))))
 
-    info |= {"pts": pts, "edge_px": edge_px, "area_frac": area_frac, "tilt": tilt}
+    # coverage is counted in the sensor frame, where portrait and landscape shots meet
+    info |= {"pts": to_sensor(pts, orientation, SENSOR_SIZE), "edge_px": edge_px,
+             "area_frac": area_frac, "tilt": tilt}
     if edge_px > S.vet_max_edge_px:
         info["reason"] = f"blurry (edge width {edge_px:.1f} px > {S.vet_max_edge_px} px)"
     return info
 
 
 def coverage(all_pts: list[np.ndarray]) -> np.ndarray:
-    """Corner count per grid region, shape (rows, cols)."""
-    w, h = IMAGE_SIZE
+    """Corner count per grid region of the sensor frame, shape (rows, cols)."""
+    w, h = SENSOR_SIZE
     counts = np.zeros((GRID_ROWS, GRID_COLS), int)
     for pts in all_pts:
         c = np.clip((pts[:, 0] / w * GRID_COLS).astype(int), 0, GRID_COLS - 1)
@@ -117,8 +123,8 @@ def coverage(all_pts: list[np.ndarray]) -> np.ndarray:
 
 
 def save_map(all_pts: list[np.ndarray], counts: np.ndarray) -> None:
-    """Coverage picture: corners of every accepted photo, uncovered regions in red."""
-    w, h = IMAGE_SIZE
+    """Coverage picture (sensor frame = landscape): corners of every accepted photo, uncovered regions in red."""
+    w, h = SENSOR_SIZE
     k = S.vet_map_max_side / max(w, h)
     mw, mh = int(w * k), int(h * k)
     canvas = np.full((mh, mw, 3), 255, np.uint8)
@@ -190,8 +196,9 @@ def main() -> None:
         else:
             shutil.move(p, unique(S.iphone_accepted_dir / p.name))
             accepted.append(info)
-            print(f"ok     {p.name}: edge {info['edge_px']:.1f} px, board {info['area_frac']:.0%} "
-                  f"of image, tilt {info['tilt']:.0f} deg")
+            print(f"ok     {p.name}: {S.orientation_names[info['orientation']]}, edge "
+                  f"{info['edge_px']:.1f} px, board {info['area_frac']:.0%} of image, "
+                  f"tilt {info['tilt']:.0f} deg")
             n_ok += 1
     if new:
         print(f"\nThis batch: {n_ok} accepted, {n_bad} rejected")
@@ -202,6 +209,8 @@ def main() -> None:
     save_map(all_pts, counts)
     n_tilted = sum(a["tilt"] >= S.vet_tilt_deg for a in accepted)
     n_close = sum(a["area_frac"] >= S.vet_close_board_frac for a in accepted)
+    n_portrait = sum(a["orientation"] in (6, 8) for a in accepted)
+    n_landscape = len(accepted) - n_portrait
     empty = [REGION_NAMES.get((c, r), f"cell ({c}, {r})")
              for r in range(GRID_ROWS) for c in range(GRID_COLS)
              if counts[r, c] < S.vet_min_cell_corners]
@@ -209,7 +218,10 @@ def main() -> None:
     print(f"\nAccepted total : {len(accepted)} / {S.vet_min_images}")
     print(f"Tilted (>{S.vet_tilt_deg:.0f} deg): {n_tilted} / {S.vet_min_tilted}")
     print(f"Close (board >{S.vet_close_board_frac:.0%}): {n_close} / {S.vet_min_close}")
-    print(f"Regions without corners: {', '.join(empty) if empty else 'none'}")
+    print(f"Portrait / landscape: {n_portrait} / {n_landscape} "
+          f"(want {S.vet_min_per_orientation} of each)")
+    print(f"Regions without corners (sensor frame, phone held landscape): "
+          f"{', '.join(empty) if empty else 'none'}")
     print(f"Coverage map: {S.vet_map_path}")
 
     todo = []
@@ -220,6 +232,9 @@ def main() -> None:
     if n_close < S.vet_min_close:
         todo.append(f"{S.vet_min_close - n_close} more close shots, board filling most of the frame "
                     "(phone ~25 cm from the board, put it in the image corners too)")
+    for name, n in (("portrait", n_portrait), ("landscape", n_landscape)):
+        if n < S.vet_min_per_orientation:
+            todo.append(f"{S.vet_min_per_orientation - n} more shots with the phone held {name}")
     if len(accepted) < S.vet_min_images:
         todo.append(f"{S.vet_min_images - len(accepted)} more good photos in total")
     if todo:

@@ -6,10 +6,91 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT))
+from exif import read_exif
 from settings import Settings
 
 
-def save_calibration(calib: tuple) -> None:
+# ------------------------------------------------------------ orientation
+# A phone stores every photo in the sensor frame (iPhone: 5712x4284) and only sets the
+# EXIF Orientation tag; cv.imread turns the pixels upright. The lens doesn't change when
+# the phone is turned, so one calibration in the sensor frame is valid for every
+# orientation: K and D are rotated exactly into the upright frame of each photo.
+
+
+def _sensor_to_upright(orientation: int, sensor_size) -> np.ndarray:
+    """3x3 affine: sensor pixel (x, y, 1) -> upright (cv.imread) pixel, per EXIF Orientation."""
+    w1, h1 = sensor_size[0] - 1, sensor_size[1] - 1
+    A = {
+        1: [[1, 0, 0], [0, 1, 0]],
+        3: [[-1, 0, w1], [0, -1, h1]],    # rotated 180 deg
+        6: [[0, -1, h1], [1, 0, 0]],      # rotate 90 deg clockwise to display (portrait)
+        8: [[0, 1, 0], [-1, 0, w1]],      # rotate 90 deg counter-clockwise to display
+    }.get(orientation)
+    if A is None:
+        raise ValueError(f"EXIF orientation {orientation} (mirrored image?) is not supported")
+    return np.array(A + [[0, 0, 1]], dtype=np.float64)
+
+
+def upright_size(orientation: int, sensor_size) -> tuple[int, int]:
+    """(width, height) of the upright image."""
+    w, h = sensor_size
+    return (h, w) if orientation in (6, 8) else (w, h)
+
+
+def to_sensor(pts: np.ndarray, orientation: int, sensor_size) -> np.ndarray:
+    """Upright-image pixels -> sensor-frame pixels, same shape and dtype as pts."""
+    A = np.linalg.inv(_sensor_to_upright(orientation, sensor_size))
+    p = np.asarray(pts, np.float64).reshape(-1, 2)
+    out = p @ A[:2, :2].T + A[:2, 2]
+    return out.reshape(np.shape(pts)).astype(np.asarray(pts).dtype)
+
+
+def from_sensor(pts: np.ndarray, orientation: int, sensor_size) -> np.ndarray:
+    """Sensor-frame pixels -> upright-image pixels."""
+    A = _sensor_to_upright(orientation, sensor_size)
+    p = np.asarray(pts, np.float64).reshape(-1, 2)
+    out = p @ A[:2, :2].T + A[:2, 2]
+    return out.reshape(np.shape(pts)).astype(np.asarray(pts).dtype)
+
+
+def orient_calibration(K: np.ndarray, D: np.ndarray, orientation: int, sensor_size):
+    """K, D of the sensor frame -> K, D of the upright image (exact, no re-calibration).
+
+    The pixel map is u = A [x y 1]; its 2x2 part R also rotates the normalised image
+    coordinates (n' = R n), so K' = A K R^T. Radial terms are rotation invariant; the
+    tangential vector t = (p2, p1) rotates with the image: t' = R t.
+    """
+    D = np.asarray(D, np.float64).ravel()
+    if np.any(D[5:]):
+        raise ValueError("only the default 5-coefficient distortion model can be rotated")
+    A = _sensor_to_upright(orientation, sensor_size)
+    R = np.eye(3)
+    R[:2, :2] = A[:2, :2]
+    K2 = A @ np.asarray(K, np.float64) @ R.T
+    D2 = D.copy()
+    if len(D2) >= 4:
+        p2, p1 = R[:2, :2] @ np.array([D[3], D[2]])
+        D2[2], D2[3] = p1, p2
+    return K2, D2.reshape(1, -1)
+
+
+def image_orientation(path: str | Path | None, size) -> tuple[int, bool]:
+    """(EXIF orientation, read_from_exif) of an upright image of `size` (width, height).
+
+    Without EXIF (PNG, exported / edited photo) it is guessed from the shape relative to
+    the sensor: rotated shape -> 6, sensor shape -> 1. That can't see a 180 deg turn (3 / 8).
+    """
+    if path is not None:
+        o = read_exif(path).get("Orientation")
+        if o in (1, 3, 6, 8):
+            return o, True
+    sw, sh = Settings.calib_image_size
+    rotated = (sw > sh) != (size[0] > size[1])
+    return (6 if rotated else 1), False
+
+
+def save_calibration(calib: tuple, frame: str = "sensor", exif_oriented: bool = False) -> None:
+    """Save K, D (+ board poses). frame="sensor": K, D are in the stored (unrotated) image frame."""
     mtx, dist, rvecs, tvecs = calib
     path = Settings.calib_dir / Settings.calib_data
     np.savez(
@@ -18,15 +99,24 @@ def save_calibration(calib: tuple) -> None:
         distCoef=dist,
         rVector=rvecs,
         tVector=tvecs,
+        sensorSize=np.array(Settings.calib_image_size),
+        frame=np.array(frame),
+        exifOriented=np.array(exif_oriented),
     )
 
-def load_calibration():
+
+def _calib_path() -> Path:
     path = Settings.calib_dir / f"{Settings.calib_data}.npz"
     if not Path(path).is_file():
         raise FileNotFoundError(
             f"{path} not found. Run 3.1 camera_calibration/calibration_script.py first."
         )
-    calib_data = np.load(path)
+    return path
+
+
+def load_calibration():
+    """K, D, rvecs, tvecs as saved (sensor frame). Use calibration_for_image for photos."""
+    calib_data = np.load(_calib_path())
     print(calib_data.files)
 
     cam_mat = calib_data["camMatrix"]
@@ -35,6 +125,36 @@ def load_calibration():
     t_vectors = calib_data["tVector"]
     
     return cam_mat, dist_coef, r_vectors, t_vectors
+
+
+def calibration_for_image(path: str | Path | None, size) -> tuple[np.ndarray, np.ndarray, bool]:
+    """(K, D, size_ok) for an upright image (as cv.imread returns it) of `size` (w, h).
+
+    K and D are rotated from the sensor frame to the photo's orientation. size_ok is False
+    when the image doesn't come from the calibrated camera mode (other size), then the
+    caller should not use D (lens correction from another camera moves points wrongly).
+    """
+    size = tuple(int(v) for v in size)
+    with np.load(_calib_path()) as z:
+        K, D = z["camMatrix"], z["distCoef"]
+        if "frame" not in z.files:                     # saved before orientation support
+            print(f"{Settings.calib_data}.npz has no orientation info, re-run calibration_script.py; "
+                  "using it only for images of exactly the calibrated size")
+            return K, D, size == tuple(Settings.calib_image_size)
+        sensor = tuple(int(v) for v in z["sensorSize"])
+        exif_oriented = bool(z["exifOriented"])
+
+    o, from_exif = image_orientation(path, size)
+    if size != upright_size(o, sensor):
+        return K, D, False
+    if not from_exif and exif_oriented:
+        name = Path(path).name if path is not None else "image"
+        cx, cy = K[0, 2], K[1, 2]
+        err = 2 * max(abs(cx - (sensor[0] - 1) / 2), abs(cy - (sensor[1] - 1) / 2))
+        print(f"{name}: no EXIF orientation, assumed {Settings.orientation_names[o]}; if the phone "
+              f"was turned the other way the principal point is off by up to {err:.0f} px")
+    K2, D2 = orient_calibration(K, D, o, sensor)
+    return K2, D2, True
 
 # ------------------------------------------------------------ checkerboard detection
 
