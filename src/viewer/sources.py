@@ -95,7 +95,7 @@ class File(Source):
 
 @dataclass
 class GapResults(Source):
-    """6. gap_measure output: X_gaps.<img> + X_gaps.json pairs, image next to a summary table."""
+    """06_gap_measure output: X_gaps.<img> + X_gaps.json pairs, image next to a summary table."""
     directory: Path = None
 
     kind = "gaps"
@@ -145,7 +145,7 @@ class GapResults(Source):
 
 @dataclass
 class Calibration(Source):
-    """4. calib_data: camera matrix + distortion of every saved .npz."""
+    """04_calib_data: camera matrix + distortion of every saved .npz."""
     directory: Path = None
 
     kind = "calibration"

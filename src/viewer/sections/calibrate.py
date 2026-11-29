@@ -109,7 +109,7 @@ def _calib_path() -> Path:
     path = S.calib_dir / f"{S.calib_data}.npz"
     if not Path(path).is_file():
         raise FileNotFoundError(
-            f"{path} not found. Run 3.1 camera_calibration/calibration_script.py first."
+            f"{path} not found. Run 03_camera_calibration/calibration_script.py first."
         )
     return path
 

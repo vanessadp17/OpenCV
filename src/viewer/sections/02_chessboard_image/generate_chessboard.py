@@ -18,31 +18,23 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from viewer.sections.pdf import FONT_MM, pt, text, vertical_ruler, write_pdf
 from viewer.sections.settings import Settings as S
 
-PT_PER_MM = 72 / 25.4
 
-
-def pt(mm: float) -> str:
-    """mm -> PDF points, written with enough decimals that nothing is rounded away."""
-    return f"{mm * PT_PER_MM:.4f}"
-
-
-def board_content() -> tuple[str, float]:
-    """PDF drawing operators for the board + ruler + text; returns (content, page height pt)."""
+def board_content() -> str:
+    """PDF drawing operators for the board + ruler + text."""
     page_w, page_h = S.board_page_mm
     inner_cols, inner_rows = S.chessboard_dim
     cols, rows = inner_cols + 1, inner_rows + 1
     sq = S.checker_square_mm
     board_w, board_h = cols * sq, rows * sq
     x0, top = (page_w - board_w) / 2, (page_h - board_h) / 2   # board top-left, mm from page top-left
-    font_mm = 9 / PT_PER_MM                                    # 9 pt text height in mm
-    ruler_w = 3.0                                              # mm, tick length
 
     # everything must stay outside the quiet zone and inside the printable area
     side = x0 - S.board_quiet_mm - S.board_print_margin_mm      # free mm left / right
     band = top - S.board_quiet_mm - S.board_print_margin_mm     # free mm above / below
-    if side < ruler_w + 5 or band < font_mm or S.board_ruler_mm > page_h - 2 * S.board_print_margin_mm:
+    if side < S.pdf_tick_mm + 5 or band < FONT_MM or S.board_ruler_mm > page_h - 2 * S.board_print_margin_mm:
         raise SystemExit("Board + quiet zone + ruler / text do not fit on the page, use smaller squares")
 
     def y_pdf(mm_from_top: float) -> float:                   # PDF y grows upward
@@ -55,54 +47,26 @@ def board_content() -> tuple[str, float]:
                 x, y = x0 + c * sq, y_pdf(top + (r + 1) * sq)
                 ops.append(f"{pt(x)} {pt(y)} {pt(sq)} {pt(sq)} re f")
 
-    # vertical ruler right of the board: 0.3 mm line with ticks every board_ruler_tick_mm
+    # vertical ruler right of the board, ticks every board_ruler_tick_mm
     rl = S.board_ruler_mm
-    rx = x0 + board_w + S.board_quiet_mm + 2.0
+    rx = x0 + board_w + S.board_quiet_mm + S.pdf_gap_mm
     ry0 = y_pdf((page_h + rl) / 2)                             # bottom end, vertically centred
-    ops.append(f"{pt(rx - 0.15)} {pt(ry0)} {pt(0.3)} {pt(rl)} re f")
-    n_ticks = int(round(rl / S.board_ruler_tick_mm))
-    for k in range(n_ticks + 1):
-        ty = ry0 + k * S.board_ruler_tick_mm
-        tick = ruler_w if k in (0, n_ticks) else ruler_w / 2
-        ops.append(f"{pt(rx)} {pt(ty - 0.15)} {pt(tick)} {pt(0.3)} re f")
+    ops += vertical_ruler(rx, ry0, rl, S.board_ruler_tick_mm)
 
     # one text line above and one below the board
-    text = [
-        (S.board_print_margin_mm + font_mm,
+    lines = [
+        (S.board_print_margin_mm + FONT_MM,
          f"{cols} x {rows} squares of {sq:g} mm = {inner_cols} x {inner_rows} inner corners. "
          f"Print at 100 % / Actual size, glue flat on a rigid board, do not fold."),
         (page_h - S.board_print_margin_mm,
          f"Check with a ruler: right bar = {rl:g} mm, {inner_cols} squares = {inner_cols * sq:g} mm."),
     ]
-    for mm_from_top, line in text:
-        ops.append(f"BT /F1 9 Tf {pt(x0)} {pt(y_pdf(mm_from_top))} Td ({line}) Tj ET")
-    return "\n".join(ops), page_h * PT_PER_MM
-
-
-def write_pdf(path: Path) -> None:
-    content, page_h_pt = board_content()
-    page_w_pt = S.board_page_mm[0] * PT_PER_MM
-    objs = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w_pt:.4f} {page_h_pt:.4f}] "
-        "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
-        f"<< /Length {len(content.encode())} >>\nstream\n{content}\nendstream",
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    ]
-    out = b"%PDF-1.4\n"
-    offsets = []
-    for i, body in enumerate(objs, 1):
-        offsets.append(len(out))
-        out += f"{i} 0 obj\n{body}\nendobj\n".encode()
-    xref = len(out)
-    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
-    out += "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
-    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
-    path.write_bytes(out)
+    for mm_from_top, line in lines:
+        ops.append(text(x0, y_pdf(mm_from_top), line))
+    return "\n".join(ops)
 
 
 if __name__ == "__main__":
-    write_pdf(S.board_pdf_path)
+    write_pdf(S.board_pdf_path, board_content(), S.board_page_mm)
     print(f"Saved {S.board_pdf_path}")
     print("Print at 100 % (Actual size), measure the ruler, glue it flat on something rigid.")

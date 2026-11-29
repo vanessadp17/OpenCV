@@ -16,7 +16,7 @@ Pipeline (see analyse_gap):
    perpendicular (so a section never reaches into another arm); the line between them is
    the section, its length in mm the gap width
 
-Every tunable number is in settings.py (# 6. gap_measure).
+Every tunable number is in settings.py (# 06_gap_measure).
 """
 from typing import Callable
 

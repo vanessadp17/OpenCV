@@ -3,21 +3,32 @@ from pathlib import Path
 from cv2 import aruco
 import cv2 as cv
 
-# project root
-ROOT = Path(__file__).resolve().parents[3]
+# project root = src/; inputs/ and outputs/ sit next to it
+ROOT = Path(__file__).resolve().parents[2]
+INPUTS = ROOT.parent / "inputs"
+OUTPUTS = ROOT.parent / "outputs"
+VIEWER = ROOT / "viewer"
+SECTIONS = VIEWER / "sections"
+MARKER_IMAGE = SECTIONS / "00_marker_image"
+MARKER_DETECTION = SECTIONS / "01_marker_detection"
+CHESSBOARD_IMAGE = SECTIONS / "02_chessboard_image"
+CAMERA_CALIBRATION = SECTIONS / "03_camera_calibration"
+CALIB_DATA = SECTIONS / "04_calib_data"
+MARKER_DISTANCE = SECTIONS / "05_marker_distance"
+GAP_MEASURE = SECTIONS / "06_gap_measure"
 
 
 class Settings:
     # ------------------------------------------------------------ shared
     aruco_dict = aruco.DICT_4X4_50
-    data_dir = ROOT / "inputs" / "aruco_imgs"
-    data_detected_dir = ROOT / "outputs" / "aruco_detected"
-    dist_3d_dir = ROOT / "outputs" / "aruco_3d_dist"
-    masks_dir = ROOT / "inputs" / "aruco_masks" / "SegmentationClass"
-    coco_dir = ROOT / "inputs" / "annotations" / "instances_default.json"
-    gap_dir = ROOT / "outputs" / "aruco_gap_measure"
+    data_dir = INPUTS / "aruco_imgs"
+    data_detected_dir = OUTPUTS / "aruco_detected"
+    dist_3d_dir = OUTPUTS / "aruco_3d_dist"
+    masks_dir = INPUTS / "aruco_masks" / "SegmentationClass"
+    coco_dir = INPUTS / "annotations" / "instances_default.json"
+    gap_dir = OUTPUTS / "aruco_gap_measure"
     img_exts = {".png", ".jpg", ".jpeg"}
-    images_path = ROOT / "src" / "viewer" / "sections" / "3.1 camera_calibration" / "images"
+    images_path = CAMERA_CALIBRATION / "images"
     font = cv.FONT_HERSHEY_PLAIN
     line = cv.LINE_AA
     out_decimals = 2               # decimal places of mm / px values saved to JSON
@@ -34,24 +45,38 @@ class Settings:
     min_sharpness = 15000.0        # size-normalised Laplacian variance; tune per camera
     border_margin_px = 10          # corners closer than this to the edge = clipped marker
 
-    # ------------------------------------------------------------ 1. generate_markers
+    # ------------------------------------------------------------ 00_marker_image
     marker_count = 20            # generates IDs 0 .. marker_count-1
     marker_image_px = 600        # side of the black marker in the PNG, in pixels
                                  # (image resolution only, NOT the printed size)
     marker_margin_cells = 6      # white quiet zone around the marker, in marker cells;
                                  # the detector needs it to find the black border
-    markers_dir = ROOT / "src" / "viewer" / "sections" / "1. generate_markers" / "markers"
-    # ------------------------------------------------------------ 2. marker_detection
+    markers_dir = MARKER_IMAGE / "markers"
+    # Real edge length of the PRINTED black square, in mm (measure with a ruler,
+    # white margin not included). generate_marker.py prints it at this size;
+    # 05_marker_distance / 06_gap_measure use it for distance / pose / mm scale.
+    marker_length_mm = 110.0
+    # generate_marker.py: exact printable marker (A4 portrait)
+    marker_pdf_id = 0                # marker ID to print (--id N overrides)
+    marker_page_mm = (210.0, 297.0)  # A4 portrait (width, height)
+    marker_quiet_cells = 1           # white zone around the black square, in marker cells
+                                     # (ArUco needs >= 1; no ruler / text inside it)
+    marker_ruler_mm = 100.0          # scale-check bar, printed vertically right of the marker
+    marker_ruler_tick_mm = 10.0      # tick spacing on that bar
+    marker_print_margin_mm = 5.0     # keep content this far from the paper edge (printer limit)
+    marker_pdf_name = "Marker-A4-{mm:g}mm-id{id}.pdf"     # {mm}, {id} filled in per marker
+    marker_pdf_path = MARKER_IMAGE / marker_pdf_name.format(mm=marker_length_mm, id=marker_pdf_id)
+    # ------------------------------------------------------------ 01_marker_detection
     yellow = (0, 255, 255)      # yellow = valid detection
     red = (0, 0, 255)           # red = rejected by the checks
     blue = (200, 100, 0)        # label text of a valid detection (BGR)
-    # ------------------------------------------------------------ 3. camera_calibration
+    # ------------------------------------------------------------ 03_camera_calibration
     chessboard_dim = (8, 6)
     checker_square_mm = 25
     termination_criteria = (cv.TERM_CRITERIA_EPS + cv.TERM_CRITERIA_MAX_ITER, 30, 0.001)
     calib_device = "iphone"
     calib_data = f"MultiMatrix_{calib_device}"
-    calib_dir = ROOT / "src" / "viewer" / "sections" / "4. calib_data"
+    calib_dir = CALIB_DATA
     green = (0, 255, 0)
     # (width, height) of the SENSOR frame = the image as stored, before EXIF rotation.
     # iPhone photos are stored 5712x4284 for both portrait and landscape shots; the EXIF
@@ -138,20 +163,24 @@ class Settings:
     vet_min_close = 3                # close shots wanted
     vet_min_per_orientation = 6      # accepted shots wanted held portrait AND landscape
     vet_map_max_side = 1000          # px; longest side of the saved coverage map
-    vet_map_path = ROOT / "outputs" / "calib_coverage_iphone.png"
+    vet_map_path = OUTPUTS / "calib_coverage_iphone.png"
     vet_map_alpha = 0.35             # opacity of the red fill on uncovered regions
-    # 3.2 chessboard_image/generate_chessboard.py: exact printable target (A4 landscape)
-    board_pdf_path = ROOT / "src" / "viewer" / "sections" / "3.2 chessboard_image" / "Chessboard-A4-25mm-8x6.pdf"
+    # pdf.py: printable targets (00 marker, 02 chessboard)
+    pdf_font_pt = 9                  # text size
+    pdf_line_mm = 0.3                # ruler bar / tick thickness
+    pdf_tick_mm = 3.0                # length of a ruler end tick (others are half)
+    pdf_gap_mm = 2.0                 # ruler / text sit this far outside the quiet zone
+    pdf_line_spacing = 1.4           # baseline-to-baseline distance, in text heights
+    # 02_chessboard_image/generate_chessboard.py: exact printable target (A4 landscape)
+    board_pdf_path = CHESSBOARD_IMAGE / "Chessboard-A4-25mm-8x6.pdf"
     board_page_mm = (297.0, 210.0)   # A4 landscape (width, height)
     board_ruler_mm = 100.0           # scale-check bar, printed vertically right of the board
     board_ruler_tick_mm = 10.0       # tick spacing on that bar
     board_quiet_mm = 8.0             # white zone around the board, no ruler / text inside it
     board_print_margin_mm = 5.0      # keep content this far from the paper edge (printer limit)
-    # ------------------------------------------------------------ 5. distance_check
-    # Real edge length of the PRINTED black square, in mm (measure with a ruler,
-    # white margin not included). Used for distance / pose estimation.
-    marker_length_mm = 110.0
-    # ------------------------------------------------------------ 6. gap_measure
+    # ------------------------------------------------------------ 05_marker_distance
+    # uses marker_length_mm (00_marker_image)
+    # ------------------------------------------------------------ 06_gap_measure
     mode2_dir = gap_dir / "mode_2"
     model_dir = gap_dir / "mode_model"
     draw_ref_width = 1000           # px; image width at which drawing scale = 1 (draw_scale)
