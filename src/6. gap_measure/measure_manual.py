@@ -9,7 +9,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from calibrate import calibration_for_image
 from geometry import draw_scale, marker_homography, plane_mm
-from settings import Settings
+from settings import Settings as S
 
 WINDOW = "mode_2: pick point pairs"
 
@@ -21,7 +21,7 @@ Pair = tuple[Point, Point]
 def pick_point_pairs(
     frame: np.ndarray,
     measure: Callable[[Point, Point], float] | None = None,
-    display_max: int = Settings.manual_display_max,
+    display_max: int = S.manual_display_max,
 ) -> list[Pair] | None:
     """Let the user click any number of two-point lines on the image, with zoom and pan.
 
@@ -41,7 +41,6 @@ def pick_point_pairs(
     H, W = frame.shape[:2]
     fit = min(display_max / max(W, H), 1.0)            # whole image fits on screen at zoom 1
     disp_w, disp_h = int(W * fit), int(H * fit)
-    S = Settings
     max_zoom = S.manual_max_zoom
 
     points: list[Point] = []                           # flat; pairs are (0,1), (2,3), ...
@@ -92,7 +91,7 @@ def pick_point_pairs(
             # some cv2 builds lack getMouseWheelDelta; the delta is the high 16 bits
             # of flags, so its sign is the sign of flags (> 0 = wheel up)
             delta = cv.getMouseWheelDelta(flags) if hasattr(cv, "getMouseWheelDelta") else flags
-            zoom_at(Settings.manual_zoom_step if delta > 0 else 1.0 / Settings.manual_zoom_step,
+            zoom_at(S.manual_zoom_step if delta > 0 else 1.0 / S.manual_zoom_step,
                     x, y)
         elif event == cv.EVENT_RBUTTONDOWN:
             mouse["drag"] = (x, y)
@@ -186,7 +185,6 @@ def annotate_gaps(
     would overlap a label already drawn. With more than one line, a min/mean/max
     summary is added in a white band ABOVE the photo (image y shifts by its height).
     """
-    S = Settings
     out = frame.copy()
     scale, thickness = draw_scale(out)
     h, w = out.shape[:2]
@@ -194,17 +192,17 @@ def annotate_gaps(
     pad = S.gap_label_pad_px
 
     if marker is not None:
-        cv.polylines(out, [marker.astype(np.int32)], True, Settings.green, thickness, Settings.line)
+        cv.polylines(out, [marker.astype(np.int32)], True, S.green, thickness, S.line)
     int_pairs = [(tuple(map(int, p1)), tuple(map(int, p2))) for p1, p2 in pairs]
     for p1, p2 in int_pairs:
-        cv.line(out, p1, p2, Settings.yellow, thickness, Settings.line)
+        cv.line(out, p1, p2, S.yellow, thickness, S.line)
         for p in (p1, p2):
-            cv.circle(out, p, thickness, Settings.red, -1, Settings.line)
+            cv.circle(out, p, thickness, S.red, -1, S.line)
 
     placed: list[tuple[int, int, int, int]] = []
     for k, ((p1, p2), gap) in enumerate(zip(int_pairs, gaps_mm)):
         label = f"#{k + 1} {gap:.1f} mm"
-        (tw, th), base = cv.getTextSize(label, Settings.font, font_scale, thickness)
+        (tw, th), base = cv.getTextSize(label, S.font, font_scale, thickness)
         x = int(np.clip((p1[0] + p2[0]) // 2 - tw // 2, pad, w - tw - pad))
         above = min(p1[1], p2[1]) - S.manual_label_offset * thickness - base
         below = max(p1[1], p2[1]) + S.manual_label_offset * thickness + th
@@ -228,8 +226,8 @@ def annotate_gaps(
         placed.append(b)
         # white box behind the text so it is readable on any background
         cv.rectangle(out, b[:2], b[2:], S.gap_label_bg, -1)
-        cv.putText(out, label, (x, y), Settings.font, font_scale, Settings.blue,
-                   thickness, Settings.line)
+        cv.putText(out, label, (x, y), S.font, font_scale, S.blue,
+                   thickness, S.line)
 
     if len(gaps_mm) > 1:
         g = np.array(gaps_mm)
@@ -249,7 +247,7 @@ def annotate_gaps(
 def mode_2(
     image_path: Path | str,
     pairs: list[Pair] | None = None,
-    out_dir: Path = Settings.mode2_dir,
+    out_dir: Path = S.mode2_dir,
     show: bool = False,
 ) -> list[float] | None:
     """Measure the gap along any number of two-point lines on an image, in mm.
@@ -275,7 +273,7 @@ def mode_2(
     img_size = (frame.shape[1], frame.shape[0])
     cam_mat, dist_coef, lens_correction = calibration_for_image(image_path, img_size)
     if not lens_correction:
-        calib_w, calib_h = Settings.calib_image_size
+        calib_w, calib_h = S.calib_image_size
         print(f"{image_path.name}: {img_size[0]}x{img_size[1]} != calibration "
               f"{calib_w}x{calib_h} in any orientation, lens correction skipped")
         dist_coef = np.zeros_like(dist_coef)   # undistortPoints becomes a no-op
@@ -304,8 +302,8 @@ def mode_2(
     for k, gap in enumerate(gaps_mm, 1):
         print(f"{image_path.name}: line #{k} gap {gap:.1f} mm")
     g = np.array(gaps_mm)
-    summary = {"min": round(float(g.min()), Settings.out_decimals), "mean": round(float(g.mean()), Settings.out_decimals),
-               "max": round(float(g.max()), Settings.out_decimals)}
+    summary = {"min": round(float(g.min()), S.out_decimals), "mean": round(float(g.mean()), S.out_decimals),
+               "max": round(float(g.max()), S.out_decimals)}
     if len(gaps_mm) > 1:
         print(f"{image_path.name}: n={len(g)} min {summary['min']:.1f} / "
               f"mean {summary['mean']:.1f} / max {summary['max']:.1f} mm")
@@ -318,12 +316,12 @@ def mode_2(
         "image": image_path.name,
         "marker_corners_px": marker.tolist(),
         "lens_correction": lens_correction,
-        "marker_length_mm": Settings.marker_length_mm,
+        "marker_length_mm": S.marker_length_mm,
         # *_px coordinates are in the ORIGINAL image; in the saved _gaps image add
         # this many pixels to y (white summary band on top, only with > 1 line)
         "summary_band_px": annotated.shape[0] - frame.shape[0],
         "lines": [{"id": k, "p1_px": list(map(float, p1)), "p2_px": list(map(float, p2)),
-                   "gap_mm": round(gap, Settings.out_decimals)}
+                   "gap_mm": round(gap, S.out_decimals)}
                   for k, ((p1, p2), gap) in enumerate(zip(pairs, gaps_mm), 1)],
         "gap_mm": summary,
     }, indent=2))
@@ -337,10 +335,10 @@ def mode_2(
 
 
 if __name__ == "__main__":
-    # python measure_manual.py [image ...] [--show]   (default: every image in Settings.data_dir)
+    # python measure_manual.py [image ...] [--show]   (default: every image in S.data_dir)
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     paths = [Path(a) for a in args] or sorted(
-        p for p in Settings.data_dir.iterdir() if p.suffix.lower() in Settings.img_exts
+        p for p in S.data_dir.iterdir() if p.suffix.lower() in S.img_exts
     )
     for path in paths:
         mode_2(path, show="--show" in sys.argv)

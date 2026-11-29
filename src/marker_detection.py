@@ -6,7 +6,7 @@ from cv2 import aruco
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from settings import Settings
+from settings import Settings as S
 
 
 def _params(refine: int) -> aruco.DetectorParameters:
@@ -16,12 +16,12 @@ def _params(refine: int) -> aruco.DetectorParameters:
 
 
 def make_detector() -> aruco.ArucoDetector:
-    dict_id, refine = Settings.aruco_dict, Settings.default_detector
+    dict_id, refine = S.aruco_dict, S.default_detector
     return aruco.ArucoDetector(aruco.getPredefinedDictionary(dict_id), _params(refine))
 
 
 def _check_corners(
-    corners: np.ndarray, img_shape: tuple, margin: int = Settings.border_margin_px
+    corners: np.ndarray, img_shape: tuple, margin: int = S.border_margin_px
 ) -> bool:
     """True if there are 4 finite corners, all inside the image, forming a convex quad."""
     if corners.shape != (4, 2) or not np.all(np.isfinite(corners)):
@@ -61,8 +61,8 @@ def _check_laplacian_var(gray: np.ndarray, corners: np.ndarray) -> float:
 def check_marker(
     gray: np.ndarray,
     corners: np.ndarray,
-    min_area: float = Settings.min_marker_area_px,          # px², ~20x20 px marker
-    min_sharpness: float = Settings.min_sharpness,   # size-normalised; tune for your camera
+    min_area: float = S.min_marker_area_px,          # px², ~20x20 px marker
+    min_sharpness: float = S.min_sharpness,   # size-normalised; tune for your camera
 ) -> tuple[bool, str]:
     """Validate one detection. Returns (ok, reason)."""
     pts = np.asarray(corners, dtype=np.float32).reshape(-1, 2)

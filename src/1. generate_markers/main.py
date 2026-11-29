@@ -6,19 +6,19 @@ from cv2 import aruco
 
 # settings.py lives one folder up (shared by all scripts)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from settings import Settings
+from settings import Settings as S
 
-MARKERS_DIR = Settings.markers_dir
+MARKERS_DIR = S.markers_dir
 
 MARKERS_DIR.mkdir(parents=True, exist_ok=True)
 
 # dictionary to specify type of the marker
-marker_dict = aruco.getPredefinedDictionary(Settings.aruco_dict)
+marker_dict = aruco.getPredefinedDictionary(S.aruco_dict)
 
-MARKER_SIZE = Settings.marker_image_px
+MARKER_SIZE = S.marker_image_px
 
 # white quiet zone around the marker: the detector needs it to find the black border.
-MARGIN = Settings.marker_image_px // Settings.marker_margin_cells  # pixels
+MARGIN = S.marker_image_px // S.marker_margin_cells  # pixels
 
 # generating unique IDs using for loop
 for id in range(20):  # generating 20 markers

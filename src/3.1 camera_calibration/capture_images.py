@@ -6,13 +6,13 @@ import os
 import re
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from settings import Settings
+from settings import Settings as S
 from utils import check_dir
 
-Chess_Board_Dimensions = Settings.checker_board_dim
+Chess_Board_Dimensions = S.checker_board_dim
 
 # checks images dir is exist or not
-image_path = f"{Settings.images_path}/webcam"
+image_path = f"{S.images_path}/webcam"
 check_dir(image_path)
 
 # continue numbering after the highest existing image<N>.png, never overwrites
@@ -25,7 +25,7 @@ n = max(existing) + 1 if existing else 0  # number of the next image to save
 saved = 0  # images saved in this run
 print(f"{len(existing)} existing images, next is image{n}.png")
 
-criteria = Settings.termination_criteria
+criteria = S.termination_criteria
 
 
 def detect_checker_board(image, grayImage, criteria, boardDimension):
@@ -52,11 +52,11 @@ while True:
         frame,
         f"saved_img : {saved} (total {len(existing) + saved})",
         (30, 40),
-        Settings.font,
+        S.font,
         1.4,
-        Settings.green,
+        S.green,
         2,
-        Settings.line,
+        S.line,
     )
 
     cv.imshow("frame", frame)

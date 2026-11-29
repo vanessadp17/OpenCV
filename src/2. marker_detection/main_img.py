@@ -8,12 +8,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 from geometry import draw_scale
 from marker_detection import make_detector, check_marker
-from settings import Settings
+from settings import Settings as S
 from utils import check_dir
 
-INPUT_DIR = Settings.data_dir
-OUTPUT_DIR = Settings.data_detected_dir
-IMAGE_EXTS = Settings.img_exts
+INPUT_DIR = S.data_dir
+OUTPUT_DIR = S.data_detected_dir
+IMAGE_EXTS = S.img_exts
 SHOW = "--show" in sys.argv               # `uv run main_img.py --show` to preview each result
 
 check_dir(INPUT_DIR)
@@ -40,8 +40,8 @@ def annotate(frame: np.ndarray, gray: np.ndarray) -> tuple[int, int]:
         rejected += not ok
 
         # yellow = valid detection, red = rejected by the checks
-        color = Settings.yellow if ok else Settings.red
-        cv.polylines(frame, [corners.astype(np.int32)], True, color, thickness, Settings.line)
+        color = S.yellow if ok else S.red
+        cv.polylines(frame, [corners.astype(np.int32)], True, color, thickness, S.line)
 
         # ArUco corner order: top-left, top-right, bottom-right, bottom-left
         top_left, top_right, bottom_right, bottom_left = corners.astype(int)
@@ -51,11 +51,11 @@ def annotate(frame: np.ndarray, gray: np.ndarray) -> tuple[int, int]:
             frame,
             label,
             tuple(top_left),
-            Settings.font,
+            S.font,
             1.3 * scale,
-            Settings.blue if ok else Settings.red,
+            S.blue if ok else S.red,
             thickness,
-            Settings.line,
+            S.line,
         )
     return valid, rejected
 

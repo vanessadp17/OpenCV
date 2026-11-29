@@ -29,13 +29,13 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 sys.path[:0] = [str(REPO_ROOT), str(HERE)]
 from calibrate import calibration_for_image
-from settings import Settings
+from settings import Settings as S
 from geometry import draw_scale, marker_homography, plane_mm, redistort
 from gap_shape import analyse_gap
 
-COCO_PATH = Settings.coco_dir
-INPUT_DIR = Settings.data_dir
-OUTPUT_DIR = Settings.model_dir
+COCO_PATH = S.coco_dir
+INPUT_DIR = S.data_dir
+OUTPUT_DIR = S.model_dir
 SHOW = "--show" in sys.argv           # preview each result: any key = next, q = quit
 
 
@@ -43,8 +43,8 @@ SHOW = "--show" in sys.argv           # preview each result: any key = next, q =
 def _label_box(img_shape: tuple, text: str, org: tuple[int, int], scale: float,
                thickness: int) -> tuple[int, int, tuple[int, int, int, int]]:
     """Where a label lands: text origin (x, y) and its white box, clamped inside the image."""
-    pad = Settings.gap_label_pad_px
-    (tw, th), base = cv.getTextSize(text, Settings.font, scale, thickness)
+    pad = S.gap_label_pad_px
+    (tw, th), base = cv.getTextSize(text, S.font, scale, thickness)
     x = int(np.clip(org[0], pad, img_shape[1] - tw - pad))
     y = int(np.clip(org[1], th + pad, img_shape[0] - base - pad))
     return x, y, (x - pad, y - th - pad, x + tw + pad, y + base + pad)
@@ -62,8 +62,8 @@ def _place_labels(img: np.ndarray, labels: list[tuple], thickness: int) -> None:
                for b in placed):
             continue
         placed.append(box)
-        cv.rectangle(img, box[:2], box[2:], Settings.gap_label_bg, -1)
-        cv.putText(img, text, (x, y), Settings.font, scale, color, thickness, Settings.line)
+        cv.rectangle(img, box[:2], box[2:], S.gap_label_bg, -1)
+        cv.putText(img, text, (x, y), S.font, scale, color, thickness, S.line)
 
 
 def _ipt(p) -> tuple[int, int]:
@@ -89,7 +89,6 @@ def _header(out: np.ndarray, lines: list[tuple[str, tuple]], scale: float,
 
     One font size for all lines, shrunk until the widest line fits the image width.
     """
-    S = Settings
     s = S.gap_summary_scale * scale
     max_w = out.shape[1] - S.gap_band_pad_px
     while max(cv.getTextSize(t, S.font, s, thickness)[0][0] for t, _ in lines) > max_w:
@@ -113,7 +112,6 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
     the photo together with the summary, so image y in the saved file is shifted down by
     the band height (stored as summary_band_px in the JSON).
     """
-    S = Settings
     out = frame.copy()
     scale, thickness = draw_scale(out)
     off = S.gap_label_offset * thickness
@@ -176,7 +174,7 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
 
 # ------------------------------------------------------------------ main step
 def measure_image(
-    image_path: Path, annotations: list[dict], n: int = Settings.gap_sections,
+    image_path: Path, annotations: list[dict], n: int = S.gap_sections,
     out_dir: Path = OUTPUT_DIR, show: bool = False,
 ) -> dict[int, list[float]] | None:
     """Measure every gap annotation of one image. Returns {annotation_id: [gap_mm, ...]}."""
@@ -190,7 +188,7 @@ def measure_image(
     img_size = (frame.shape[1], frame.shape[0])
     cam_mat, dist_coef, lens_correction = calibration_for_image(image_path, img_size)
     if not lens_correction:
-        calib_w, calib_h = Settings.calib_image_size
+        calib_w, calib_h = S.calib_image_size
         print(f"{image_path.name}: {img_size[0]}x{img_size[1]} != calibration "
               f"{calib_w}x{calib_h} in any orientation, lens correction skipped")
         dist_coef = np.zeros_like(dist_coef)
@@ -210,7 +208,7 @@ def measure_image(
         return redistort(und, cam_mat, dist_coef) if lens_correction else und
 
     def r2(v):
-        return [round(float(x), Settings.out_decimals) for x in v]
+        return [round(float(x), S.out_decimals) for x in v]
 
     results, polygons_px, gaps_px, record = {}, [], [], []
     for ann in annotations:
@@ -223,14 +221,14 @@ def measure_image(
 
             junctions = [{"id": j["id"], "type": j["type"], "degree": j["degree"],
                           "centre_px": r2(j["centre_px"]), "centre_mm": r2(j["centre_mm"]),
-                          "radius_mm": round(j["radius_mm"], Settings.out_decimals),
+                          "radius_mm": round(j["radius_mm"], S.out_decimals),
                           "radius_px": float(j["radius_px"])}
                          for j in gap["junctions"]]
             arms = []
             for arm in gap["arms"]:
                 secs = [{"p1_px": r2(sc["p1_px"]), "p2_px": r2(sc["p2_px"]),
                          "p1_mm": r2(sc["p1_mm"]), "p2_mm": r2(sc["p2_mm"]),
-                         "gap_mm": round(sc["gap_mm"], Settings.out_decimals),
+                         "gap_mm": round(sc["gap_mm"], S.out_decimals),
                          "segment": sc["segment"]} for sc in arm["sections"]]
                 arms.append({**{k: arm[k] for k in ("id", "orientation", "closed", "length_mm",
                                                     "ends", "through", "gap_mm", "segments",
@@ -243,10 +241,10 @@ def measure_image(
             results.setdefault(ann["id"], []).extend(widths)
             record.append({
                 "annotation_id": ann["id"],
-                "width_ref_mm": round(gap["width_mm"], Settings.out_decimals),
+                "width_ref_mm": round(gap["width_mm"], S.out_decimals),
                 "junctions": [{k: v for k, v in j.items() if k != "radius_px"} for j in junctions],
                 "arms": [{k: v for k, v in a.items() if k != "polyline_px"} for a in arms],
-                "gap_mm": ({"min": min(widths), "mean": round(float(np.mean(widths)), Settings.out_decimals),
+                "gap_mm": ({"min": min(widths), "mean": round(float(np.mean(widths)), S.out_decimals),
                             "max": max(widths), "n": len(widths)} if widths else None),
             })
 
@@ -261,7 +259,7 @@ def measure_image(
     (out_dir / f"{image_path.stem}_gaps.json").write_text(json.dumps({
         "image": image_path.name,
         "marker_corners_px": marker.tolist(),
-        "marker_length_mm": Settings.marker_length_mm,
+        "marker_length_mm": S.marker_length_mm,
         "lens_correction": lens_correction,
         # *_px coordinates are in the ORIGINAL image; in the saved _gaps image add
         # this many pixels to y (white summary band on top)
@@ -278,11 +276,11 @@ def measure_image(
 
 
 def measure_coco(
-    coco_path: Path = COCO_PATH, n: int = Settings.gap_sections, show: bool = False
+    coco_path: Path = COCO_PATH, n: int = S.gap_sections, show: bool = False
 ) -> dict[str, dict[int, list[float]]]:
     """Measure every gap annotation in a COCO file. Returns {image_name: {ann_id: [mm]}}."""
     coco = json.loads(Path(coco_path).read_text())
-    gap_ids = {c["id"] for c in coco["categories"] if c["name"] == Settings.gap_category}
+    gap_ids = {c["id"] for c in coco["categories"] if c["name"] == S.gap_category}
     by_image = defaultdict(list)
     for ann in coco["annotations"]:
         if ann["category_id"] in gap_ids:
@@ -307,5 +305,5 @@ def measure_coco(
 
 
 if __name__ == "__main__":
-    n = int(sys.argv[sys.argv.index("--n") + 1]) if "--n" in sys.argv else Settings.gap_sections
+    n = int(sys.argv[sys.argv.index("--n") + 1]) if "--n" in sys.argv else S.gap_sections
     measure_coco(n=n, show=SHOW)

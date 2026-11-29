@@ -6,7 +6,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from marker_detection import make_detector, check_marker
-from settings import Settings
+from settings import Settings as S
 
 # detect the marker
 detector = make_detector()
@@ -29,9 +29,9 @@ while True:
             ok, reason = check_marker(gray_frame, corners)
 
             # yellow = valid detection, red = rejected by the checks
-            color = Settings.yellow if ok else Settings.red
+            color = S.yellow if ok else S.red
             cv.polylines(
-                frame, [corners.astype(np.int32)], True, color, 4, Settings.line
+                frame, [corners.astype(np.int32)], True, color, 4, S.line
             )
             # ArUco corner order: top-left, top-right, bottom-right, bottom-left
             top_left, top_right, bottom_right, bottom_left = corners.astype(int)
@@ -41,11 +41,11 @@ while True:
                 frame,
                 label,
                 top_right,
-                Settings.font,
+                S.font,
                 1.3,
-                Settings.blue if ok else Settings.red,
+                S.blue if ok else S.red,
                 2,
-                Settings.line,
+                S.line,
             )
             # print(ids, "  ", corners)
     cv.imshow("frame", frame)

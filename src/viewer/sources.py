@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 import numpy as np
 
-from settings import Settings
+from settings import Settings as S
 
 PDF_EXTS = {".pdf"}
 
@@ -67,11 +67,11 @@ class Images(Source):
         if not d.is_dir():
             return []
         return sorted(p for p in d.glob(self.pattern)
-                      if p.is_file() and p.suffix.lower() in Settings.img_exts)
+                      if p.is_file() and p.suffix.lower() in S.img_exts)
 
     def allowed(self, name):
         p = _inside(Path(self.directory), name)
-        return p if p and p.suffix.lower() in Settings.img_exts else None
+        return p if p and p.suffix.lower() in S.img_exts else None
 
     def collect(self, key):
         return self._base([_item(key, p) for p in self.files()])
@@ -102,7 +102,7 @@ class GapResults(Source):
 
     def allowed(self, name):
         p = _inside(Path(self.directory), name)
-        return p if p and p.suffix.lower() in Settings.img_exts else None
+        return p if p and p.suffix.lower() in S.img_exts else None
 
     @staticmethod
     def _rows(data: dict) -> tuple[list[str], list[list]]:
@@ -128,7 +128,7 @@ class GapResults(Source):
         d = Path(self.directory)
         items = []
         if d.is_dir():
-            for img in sorted(p for p in d.iterdir() if p.suffix.lower() in Settings.img_exts):
+            for img in sorted(p for p in d.iterdir() if p.suffix.lower() in S.img_exts):
                 item = _item(key, img)
                 js = img.with_suffix(".json")
                 if js.is_file():

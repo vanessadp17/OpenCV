@@ -7,7 +7,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT))
 from exif import read_exif
-from settings import Settings
+from settings import Settings as S
 
 
 # ------------------------------------------------------------ orientation
@@ -84,7 +84,7 @@ def image_orientation(path: str | Path | None, size) -> tuple[int, bool]:
         o = read_exif(path).get("Orientation")
         if o in (1, 3, 6, 8):
             return o, True
-    sw, sh = Settings.calib_image_size
+    sw, sh = S.calib_image_size
     rotated = (sw > sh) != (size[0] > size[1])
     return (6 if rotated else 1), False
 
@@ -92,21 +92,21 @@ def image_orientation(path: str | Path | None, size) -> tuple[int, bool]:
 def save_calibration(calib: tuple, frame: str = "sensor", exif_oriented: bool = False) -> None:
     """Save K, D (+ board poses). frame="sensor": K, D are in the stored (unrotated) image frame."""
     mtx, dist, rvecs, tvecs = calib
-    path = Settings.calib_dir / Settings.calib_data
+    path = S.calib_dir / S.calib_data
     np.savez(
         path,
         camMatrix=mtx,
         distCoef=dist,
         rVector=rvecs,
         tVector=tvecs,
-        sensorSize=np.array(Settings.calib_image_size),
+        sensorSize=np.array(S.calib_image_size),
         frame=np.array(frame),
         exifOriented=np.array(exif_oriented),
     )
 
 
 def _calib_path() -> Path:
-    path = Settings.calib_dir / f"{Settings.calib_data}.npz"
+    path = S.calib_dir / f"{S.calib_data}.npz"
     if not Path(path).is_file():
         raise FileNotFoundError(
             f"{path} not found. Run 3.1 camera_calibration/calibration_script.py first."
@@ -138,9 +138,9 @@ def calibration_for_image(path: str | Path | None, size) -> tuple[np.ndarray, np
     with np.load(_calib_path()) as z:
         K, D = z["camMatrix"], z["distCoef"]
         if "frame" not in z.files:                     # saved before orientation support
-            print(f"{Settings.calib_data}.npz has no orientation info, re-run calibration_script.py; "
+            print(f"{S.calib_data}.npz has no orientation info, re-run calibration_script.py; "
                   "using it only for images of exactly the calibrated size")
-            return K, D, size == tuple(Settings.calib_image_size)
+            return K, D, size == tuple(S.calib_image_size)
         sensor = tuple(int(v) for v in z["sensorSize"])
         exif_oriented = bool(z["exifOriented"])
 
@@ -151,7 +151,7 @@ def calibration_for_image(path: str | Path | None, size) -> tuple[np.ndarray, np
         name = Path(path).name if path is not None else "image"
         cx, cy = K[0, 2], K[1, 2]
         err = 2 * max(abs(cx - (sensor[0] - 1) / 2), abs(cy - (sensor[1] - 1) / 2))
-        print(f"{name}: no EXIF orientation, assumed {Settings.orientation_names[o]}; if the phone "
+        print(f"{name}: no EXIF orientation, assumed {S.orientation_names[o]}; if the phone "
               f"was turned the other way the principal point is off by up to {err:.0f} px")
     K2, D2 = orient_calibration(K, D, o, sensor)
     return K2, D2, True
@@ -161,15 +161,15 @@ def calibration_for_image(path: str | Path | None, size) -> tuple[np.ndarray, np
 
 def board_object_points() -> np.ndarray:
     """3D board corners (z = 0) in mm: (0,0,0), (s,0,0), ... in detection order."""
-    cols, rows = Settings.checker_board_dim
+    cols, rows = S.checker_board_dim
     obj = np.zeros((cols * rows, 3), np.float32)
     obj[:, :2] = np.mgrid[0:cols, 0:rows].T.reshape(-1, 2)
-    return obj * Settings.checker_square_mm
+    return obj * S.checker_square_mm
 
 
 def _square_px(corners: np.ndarray) -> float:
     """Mean side of one board square in px (distance between neighbouring corners)."""
-    cols, rows = Settings.checker_board_dim
+    cols, rows = S.checker_board_dim
     grid = corners.reshape(rows, cols, 2)
     horiz = np.linalg.norm(np.diff(grid, axis=1), axis=2)
     vert = np.linalg.norm(np.diff(grid, axis=0), axis=2)
@@ -190,7 +190,7 @@ def _canonical_order(corners: np.ndarray) -> np.ndarray:
     return corners
 
 
-def find_board(gray: np.ndarray, method: str | None = Settings.calib_corner_method) -> np.ndarray | None:
+def find_board(gray: np.ndarray, method: str | None = S.calib_corner_method) -> np.ndarray | None:
     """Inner checkerboard corners of a full-res gray image, (N, 1, 2) float32, or None.
 
     Detection first runs on a downscaled copy (fast, also rejects images without a
@@ -199,12 +199,12 @@ def find_board(gray: np.ndarray, method: str | None = Settings.calib_corner_meth
       "subpix" -> cornerSubPix with a window scaled to the square size in px
       None     -> no refinement (rough corners scaled up, good enough for coverage)
     """
-    dim = Settings.checker_board_dim
-    scale = min(1.0, Settings.calib_detect_max_side / max(gray.shape))
+    dim = S.checker_board_dim
+    scale = min(1.0, S.calib_detect_max_side / max(gray.shape))
     small = gray if scale == 1.0 else cv.resize(
         gray, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA
     )
-    ok, corners = cv.findChessboardCornersSB(small, dim, flags=Settings.chessboard_detect_flags)
+    ok, corners = cv.findChessboardCornersSB(small, dim, flags=S.chessboard_detect_flags)
     if not ok:
         return None
     # pixel-centre aware mapping from the small image back to full res
@@ -214,12 +214,12 @@ def find_board(gray: np.ndarray, method: str | None = Settings.calib_corner_meth
     if method is None:
         return corners
     if method == "sb":
-        if scale == 1.0 and Settings.chessboard_sb_flags == Settings.chessboard_detect_flags:
+        if scale == 1.0 and S.chessboard_sb_flags == S.chessboard_detect_flags:
             return corners
-        ok, fine = cv.findChessboardCornersSB(gray, dim, flags=Settings.chessboard_sb_flags)
+        ok, fine = cv.findChessboardCornersSB(gray, dim, flags=S.chessboard_sb_flags)
         return _canonical_order(fine) if ok else None
     if method == "subpix":
-        half = int(round(_square_px(corners) * Settings.calib_subpix_win_frac))
-        half = int(np.clip(half, Settings.calib_subpix_win_min, Settings.calib_subpix_win_max))
-        return cv.cornerSubPix(gray, corners, (half, half), (-1, -1), Settings.termination_criteria)
+        half = int(round(_square_px(corners) * S.calib_subpix_win_frac))
+        half = int(np.clip(half, S.calib_subpix_win_min, S.calib_subpix_win_max))
+        return cv.cornerSubPix(gray, corners, (half, half), (-1, -1), S.termination_criteria)
     raise ValueError(f'unknown corner method "{method}", use "sb" or "subpix"')

@@ -6,7 +6,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from marker_detection import make_detector, check_marker
-from settings import Settings
+from settings import Settings as S
 
 
 def redistort(pts: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray) -> np.ndarray:
@@ -20,7 +20,7 @@ def redistort(pts: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray) -> np
 
 def draw_scale(frame: np.ndarray) -> tuple[float, int]:
     """Font scale / line thickness that stay readable on large photos."""
-    scale = max(frame.shape[1] / Settings.draw_ref_width, 1.0)
+    scale = max(frame.shape[1] / S.draw_ref_width, 1.0)
     return scale, max(int(scale), 1)
 
 
@@ -42,7 +42,7 @@ def marker_homography(
     if marker_ids is None:
         return None
 
-    L = Settings.marker_length_mm
+    L = S.marker_length_mm
     # ArUco corner order: top-left, top-right, bottom-right, bottom-left
     plane_mm = np.array([[0, 0], [L, 0], [L, L], [0, L]], dtype=np.float32)
 

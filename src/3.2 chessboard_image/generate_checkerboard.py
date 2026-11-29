@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from settings import Settings
+from settings import Settings as S
 
 PT_PER_MM = 72 / 25.4
 
@@ -30,7 +30,6 @@ def pt(mm: float) -> str:
 
 def board_content() -> tuple[str, float]:
     """PDF drawing operators for the board + ruler + text; returns (content, page height pt)."""
-    S = Settings
     page_w, page_h = S.board_page_mm
     inner_cols, inner_rows = S.checker_board_dim
     cols, rows = inner_cols + 1, inner_rows + 1
@@ -82,7 +81,7 @@ def board_content() -> tuple[str, float]:
 
 def write_pdf(path: Path) -> None:
     content, page_h_pt = board_content()
-    page_w_pt = Settings.board_page_mm[0] * PT_PER_MM
+    page_w_pt = S.board_page_mm[0] * PT_PER_MM
     objs = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -104,6 +103,6 @@ def write_pdf(path: Path) -> None:
 
 
 if __name__ == "__main__":
-    write_pdf(Settings.board_pdf_path)
-    print(f"Saved {Settings.board_pdf_path}")
+    write_pdf(S.board_pdf_path)
+    print(f"Saved {S.board_pdf_path}")
     print("Print at 100 % (Actual size), measure the ruler, glue it flat on something rigid.")

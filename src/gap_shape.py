@@ -23,7 +23,7 @@ from typing import Callable
 import cv2 as cv
 import numpy as np
 
-from settings import Settings
+from settings import Settings as S
 
 # 8-neighbourhood as (dy, dx), in ring order (N, NE, E, SE, S, SW, W, NW)
 _RING = [(-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1)]
@@ -110,7 +110,6 @@ class _Mask:
     """Image-px polygon rasterised into a (re-scaled) mask; mask <-> image px + distance transform."""
 
     def __init__(self, poly: np.ndarray):
-        S = Settings
         p32 = poly.astype(np.float32).reshape(-1, 1, 2)
         area, perim = abs(cv.contourArea(p32)), cv.arcLength(p32, True)
         self.w0 = 2.0 * area / perim if perim > _EPS else 0.0          # rough gap width, image px
@@ -153,7 +152,7 @@ def _skeleton_graph(m: _Mask) -> tuple[dict, dict, float]:
     branches: id -> {"pts": (N, 2) px incl. node centres, "a": node, "b": node, "closed"}
     Returns (nodes, branches, reference gap width in image px).
     """
-    sk = cv.ximgproc.thinning(m.mask, thinningType=Settings.gap_thinning)
+    sk = cv.ximgproc.thinning(m.mask, thinningType=S.gap_thinning)
     ys, xs = np.nonzero(sk)
     P = set(zip(ys.tolist(), xs.tolist()))
     if not P:
@@ -251,7 +250,7 @@ def _skeleton_graph(m: _Mask) -> tuple[dict, dict, float]:
         closed = end is None and len(path) > 2 and path[-1] in nbrs(path[0])
         if closed:
             add_branch(None, None, path + [path[0]], closed=True)
-        elif _length(np.array([img(q) for q in path])) >= Settings.gap_spur_factor * width:
+        elif _length(np.array([img(q) for q in path])) >= S.gap_spur_factor * width:
             add_branch(None, end, path)
 
     # dangling branch ends (fragments) become their own "end" nodes
@@ -285,7 +284,7 @@ def _oriented(br: dict, from_end: str) -> np.ndarray:
 # ------------------------------------------------------------------ 3. prune spurs
 def _prune(nodes: dict, branches: dict, width: float) -> None:
     """Remove short open side branches; heal junctions left with 2 branches."""
-    spur = Settings.gap_spur_factor * width
+    spur = S.gap_spur_factor * width
     changed = True
     while changed:
         changed = False
@@ -329,7 +328,6 @@ def _prune(nodes: dict, branches: dict, width: float) -> None:
 # ------------------------------------------------------------------ 4. corners
 def _split_corners(nodes: dict, branches: dict, m: _Mask, width: float) -> None:
     """Resample + smooth every branch, then split it where it turns sharply (L corner)."""
-    S = Settings
     step = width / S.gap_resample_per_width
     half = max(int(round(S.gap_smooth_window * width / step)), 1)
     win = max(int(round(S.gap_corner_window * width / step)), 1)
@@ -376,14 +374,14 @@ def _split_corners(nodes: dict, branches: dict, m: _Mask, width: float) -> None:
 # ------------------------------------------------------------------ 5. junctions + arms
 def _radius(nd: dict, width: float) -> float:
     """No-measure zone around a junction / corner, image px."""
-    return nd["half"] + Settings.gap_junction_pad * width
+    return nd["half"] + S.gap_junction_pad * width
 
 
 def _leaving_dir(pts: np.ndarray, r: float, width: float) -> np.ndarray | None:
     """Direction of a branch leaving its first point, fitted just outside the junction zone."""
     cum = _cumlen(pts)
     a = min(r, cum[-1] / 2)
-    b = min(r + Settings.gap_corner_window * width, cum[-1])
+    b = min(r + S.gap_corner_window * width, cum[-1])
     d = _unit(_at(pts, cum, b) - _at(pts, cum, a))
     return d if d is not None else _unit(pts[-1] - pts[0])
 
@@ -395,7 +393,7 @@ def _axis_angle(d: np.ndarray) -> float:
 
 def _on_axis(d: np.ndarray) -> bool:
     ang = _axis_angle(d)
-    return ang <= Settings.gap_axis_deg or ang >= 90.0 - Settings.gap_axis_deg
+    return ang <= S.gap_axis_deg or ang >= 90.0 - S.gap_axis_deg
 
 
 def _pair_through(nodes: dict, branches: dict, width: float) -> dict:
@@ -403,7 +401,6 @@ def _pair_through(nodes: dict, branches: dict, width: float) -> dict:
 
     Returns links: (branch, end) -> (branch, end) for every straight-through pair.
     """
-    S = Settings
     links = {}
     for nid, nd in nodes.items():
         if nd["kind"] == "corner":
@@ -528,8 +525,8 @@ def _stats(values: list[float]) -> dict | None:
     if not values:
         return None
     v = np.array(values)
-    return {"min": round(float(v.min()), Settings.out_decimals), "mean": round(float(v.mean()), Settings.out_decimals),
-            "max": round(float(v.max()), Settings.out_decimals), "n": int(len(v))}
+    return {"min": round(float(v.min()), S.out_decimals), "mean": round(float(v.mean()), S.out_decimals),
+            "max": round(float(v.max()), S.out_decimals), "n": int(len(v))}
 
 
 def _edges(poly: np.ndarray, c: np.ndarray, d: np.ndarray) -> tuple[float, float] | None:
@@ -548,9 +545,8 @@ def _recentre(pts: np.ndarray, poly: np.ndarray, m: _Mask, width: float, closed:
     The skeleton comes from a re-scaled mask and is smoothed, so it can sit off the middle;
     this puts it on the exact polygon's centre. Points inside a junction / corner zone
     (`fixed`: [(centre, radius)]) or where the cross ray escapes through a notch keep
-    their place. Repeated Settings.gap_recentre_iters times (tangents follow the new line).
+    their place. Repeated S.gap_recentre_iters times (tangents follow the new line).
     """
-    S = Settings
     step = width / S.gap_resample_per_width
     half_t = S.gap_corner_window * width / 2.0
     keep = np.zeros(len(pts), bool)
@@ -586,7 +582,6 @@ def analyse_gap(
 
     Returns {"width_mm", "junctions": [...], "arms": [...]}; see module docstring.
     """
-    S = Settings
     poly = np.asarray(poly_px, dtype=np.float64).reshape(-1, 2)
     m = _Mask(poly)
     nodes, branches, width = _skeleton_graph(m)

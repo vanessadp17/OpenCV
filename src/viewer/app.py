@@ -16,23 +16,23 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # src/ on the path
-from settings import Settings
+from settings import Settings as S
 from viewer.sections import SECTIONS, Section
 from viewer.sources import Source
 
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 
-@lru_cache(maxsize=Settings.viewer_thumb_cache)
+@lru_cache(maxsize=S.viewer_thumb_cache)
 def _thumbnail(path: str, mtime: float) -> bytes | None:
     """JPEG thumbnail; mtime is part of the cache key so a rewritten file is re-read."""
     img = cv.imread(path, cv.IMREAD_COLOR)
     if img is None:
         return None
-    k = Settings.viewer_thumb_px / max(img.shape[:2])
+    k = S.viewer_thumb_px / max(img.shape[:2])
     if k < 1:
         img = cv.resize(img, None, fx=k, fy=k, interpolation=cv.INTER_AREA)
-    ok, buf = cv.imencode(".jpg", img, [cv.IMWRITE_JPEG_QUALITY, Settings.viewer_thumb_quality])
+    ok, buf = cv.imencode(".jpg", img, [cv.IMWRITE_JPEG_QUALITY, S.viewer_thumb_quality])
     return buf.tobytes() if ok else None
 
 
@@ -64,7 +64,7 @@ def create_app(sections: list[Section], title: str = "OpenCV results") -> FastAP
         path = src.allowed(name) if src else None
         if path is None:
             raise HTTPException(404)
-        if thumb and path.suffix.lower() in Settings.img_exts:
+        if thumb and path.suffix.lower() in S.img_exts:
             data = _thumbnail(str(path), path.stat().st_mtime)
             if data is None:
                 raise HTTPException(415, "could not decode image")
@@ -79,5 +79,5 @@ app = create_app(SECTIONS)
 if __name__ == "__main__":
     import uvicorn
 
-    print(f"Open http://{Settings.viewer_host}:{Settings.viewer_port}")
-    uvicorn.run(app, host=Settings.viewer_host, port=Settings.viewer_port)
+    print(f"Open http://{S.viewer_host}:{S.viewer_port}")
+    uvicorn.run(app, host=S.viewer_host, port=S.viewer_port)

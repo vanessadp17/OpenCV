@@ -9,12 +9,12 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from calibrate import load_calibration
 from marker_detection import make_detector, check_marker
-from settings import Settings
+from settings import Settings as S
 
 # load in the calibration data
 cam_mat, dist_coef, r_vectors, t_vectors = load_calibration()
 
-MARKER_SIZE = Settings.marker_length_mm # millimeters (measure your printed marker size)
+MARKER_SIZE = S.marker_length_mm # millimeters (measure your printed marker size)
 
 detector = make_detector()
 
@@ -37,9 +37,9 @@ while True:
             ok, reason = check_marker(gray_frame, corners)
 
             # yellow = valid detection, red = rejected by the checks
-            color = Settings.yellow if ok else Settings.red
+            color = S.yellow if ok else S.red
             cv.polylines(
-                frame, [corners.astype(np.int32)], True, color, 4, Settings.line
+                frame, [corners.astype(np.int32)], True, color, 4, S.line
             )
             # ArUco corner order: top-left, top-right, bottom-right, bottom-left
             top_left, top_right, bottom_right, bottom_left = corners.astype(int)
@@ -53,21 +53,21 @@ while True:
                 frame,
                 label,
                 top_right,
-                Settings.font,
+                S.font,
                 1.3,
-                Settings.blue if ok else Settings.red,
+                S.blue if ok else S.red,
                 2,
-                Settings.line,
+                S.line,
             )
             cv.putText(
                 frame,
                 f"x:{round(tVec[i][0][0],1)} y: {round(tVec[i][0][1],1)} ",
                 bottom_right,
-                Settings.font,
+                S.font,
                 1.0,
-                Settings.red,
+                S.red,
                 2,
-                Settings.line,
+                S.line,
             )
             # print(ids, "  ", corners)
     cv.imshow("frame", frame)

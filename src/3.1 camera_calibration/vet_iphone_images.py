@@ -34,10 +34,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from calibrate import board_object_points, find_board, image_orientation, to_sensor, upright_size
 from exif import read_exif
-from settings import Settings
+from settings import Settings as S
 from utils import check_dir
 
-S = Settings
 SENSOR_SIZE = tuple(S.image_sizes["iphone"])  # (width, height) as stored; coverage is counted here
 GRID_COLS, GRID_ROWS = S.vet_coverage_grid
 REGION_NAMES = {                              # names for a 3x3 grid, fallback "cell (c, r)"

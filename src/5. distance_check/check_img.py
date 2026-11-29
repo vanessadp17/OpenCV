@@ -10,18 +10,18 @@ sys.path.insert(0, str(REPO_ROOT))
 from calibrate import calibration_for_image
 from geometry import draw_scale
 from marker_detection import make_detector, check_marker
-from settings import Settings
+from settings import Settings as S
 from utils import check_dir
 
-INPUT_DIR = Settings.data_dir
-OUTPUT_DIR = Settings.dist_3d_dir
-IMAGE_EXTS = Settings.img_exts
+INPUT_DIR = S.data_dir
+OUTPUT_DIR = S.dist_3d_dir
+IMAGE_EXTS = S.img_exts
 SHOW = "--show" in sys.argv               # `uv run main_img.py --show` to preview each result
 
 check_dir(INPUT_DIR)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-MARKER_SIZE = Settings.marker_length_mm
+MARKER_SIZE = S.marker_length_mm
 # detect the marker
 detector = make_detector()
 
@@ -54,7 +54,7 @@ def process_image(path: Path) -> None:
     if not size_ok:
         # lens correction of another camera / resolution moves points wrongly; K is not
         # this camera's either, so the distance is only a rough estimate
-        calib_w, calib_h = Settings.calib_image_size
+        calib_w, calib_h = S.calib_image_size
         print(f"{path.name}: {img_size[0]}x{img_size[1]} != calibration {calib_w}x{calib_h} "
               "in any orientation, lens correction skipped, distance unreliable")
         dist_coef = np.zeros_like(dist_coef)
@@ -81,17 +81,17 @@ def process_image(path: Path) -> None:
             label = f"id: {ids[0]} {reason}"
             print(f"{path.name}: id {ids[0]} rejected ({reason})")
 
-        color = Settings.yellow if ok else Settings.red
-        cv.polylines(frame, [pts.astype(np.int32)], True, color, thickness, Settings.line)
+        color = S.yellow if ok else S.red
+        cv.polylines(frame, [pts.astype(np.int32)], True, color, thickness, S.line)
         cv.putText(
             frame,
             label,
             tuple(top_left),
-            Settings.font,
+            S.font,
             1.3 * scale,
-            Settings.blue if ok else Settings.red,
+            S.blue if ok else S.red,
             thickness,
-            Settings.line,
+            S.line,
         )
     out_path = OUTPUT_DIR / f"{path.stem}_dist{path.suffix}"
     cv.imwrite(str(out_path), frame)

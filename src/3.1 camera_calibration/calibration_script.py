@@ -10,13 +10,13 @@ sys.path.insert(0, str(REPO_ROOT))
 from calibrate import (board_object_points, find_board, image_orientation, load_calibration,
                        save_calibration, to_sensor, upright_size)
 from geometry import undistort
-from settings import Settings
+from settings import Settings as S
 from utils import check_dir
 
-calib_data_path  = Settings.calib_dir
+calib_data_path  = S.calib_dir
 check_dir(calib_data_path)
 
-# board corners in mm: (0,0,0), (s,0,0), (2s,0,0) ... (s = Settings.checker_square_mm)
+# board corners in mm: (0,0,0), (s,0,0), (2s,0,0) ... (s = S.checker_square_mm)
 obj_3D = board_object_points()
 
 # Arrays to store object points and image points from all the given images.
@@ -24,7 +24,7 @@ obj_points_3D = []  # 3d point in real world space
 img_points_2D = []  # 2d points in image plane
 
 # The images directory path
-image_dir_path = f"{Settings.images_path}/{Settings.calib_device}"
+image_dir_path = f"{S.images_path}/{S.calib_device}"
 
 if not os.path.isdir(image_dir_path):
     raise SystemExit(f'"{image_dir_path}" not found. Run capture_images.py first.')
@@ -32,10 +32,10 @@ if not os.path.isdir(image_dir_path):
 # only image files (.png / .jpg / .jpeg), so .DS_Store or .HEIC don't crash imread
 files = sorted(
     f for f in os.listdir(image_dir_path)
-    if Path(f).suffix.lower() in Settings.img_exts
+    if Path(f).suffix.lower() in S.img_exts
 )
 if not files:
-    raise SystemExit(f'No {sorted(Settings.img_exts)} images in "{image_dir_path}".')
+    raise SystemExit(f'No {sorted(S.img_exts)} images in "{image_dir_path}".')
 
 found_files = []    # images where the board was found, same order as the points
 orientations = []   # EXIF orientation of each found image (1 / 3 landscape, 6 / 8 portrait)
@@ -52,13 +52,13 @@ for file in files:
     # camera mode are the same sensor image turned, so both are accepted
     size = image.shape[1::-1]   # (width, height)
     orientation, from_exif = image_orientation(imagePath, size)
-    if size != upright_size(orientation, Settings.calib_image_size):
-        print(f"{file}: size {size} != {Settings.calib_image_size} in any orientation "
+    if size != upright_size(orientation, S.calib_image_size):
+        print(f"{file}: size {size} != {S.calib_image_size} in any orientation "
               "(other camera / photo mode?), skipped")
         continue
     grayScale = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
     # detect upright (keeps the corner numbering consistent, see calibrate._canonical_order):
-    # downscaled detection + full-res refinement ("sb" or "subpix", see Settings.calib_corner_method)
+    # downscaled detection + full-res refinement ("sb" or "subpix", see S.calib_corner_method)
     corners = find_board(grayScale)
     if corners is None:
         print(f"{file}: board not found, skipped")
@@ -66,18 +66,17 @@ for file in files:
 
     # calibrate in the sensor frame: corners of every orientation land in one frame
     obj_points_3D.append(obj_3D)
-    img_points_2D.append(to_sensor(corners, orientation, Settings.calib_image_size))
+    img_points_2D.append(to_sensor(corners, orientation, S.calib_image_size))
     found_files.append(file)
     orientations.append(orientation)
     any_exif |= from_exif
-    print(f"{file}: board found ({Settings.orientation_names[orientation]})")
+    print(f"{file}: board found ({S.orientation_names[orientation]})")
 print(f"\nBoard found in {len(found_files)} of {len(files)} images "
-      f'(corner method "{Settings.calib_corner_method}")')
+      f'(corner method "{S.calib_corner_method}")')
 if not found_files:
     raise SystemExit("No usable images, nothing to calibrate.")
 
 
-S = Settings
 W, H = S.calib_image_size
 # px limits are given at calib_ref_width image width, scale them to this camera
 px_scale = W / S.calib_ref_width
@@ -135,7 +134,7 @@ def at_ref(px: float) -> str:
 
 
 # Reprojection error: how far (in px) the detected corners are from where the
-# calibrated model puts them. Limits scale with the image width (see Settings.calib_rms_*).
+# calibrated model puts them. Limits scale with the image width (see S.calib_rms_*).
 print(f"\nOverall reprojection error (RMS): {at_ref(ret)}")
 for i, err in zip(keep, per_view):
     flag = "  <- consider removing (blurry / bent board?)" if err > rms_ok else ""
