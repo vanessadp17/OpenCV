@@ -33,7 +33,7 @@ SECTIONS = [
     ]),
     Section("03", "Camera calibration", 'uv run "src/viewer/sections/03_camera_calibration/vet_iphone_images.py"', [
         File(label="iPhone coverage map", path=S.vet_map_path),
-        Images(label="iPhone: accepted", directory=S.iphone_accepted_dir),
+        Images(label="iPhone: accepted", directory=S.iphone_accepted_dir, collapsed=True),
         Images(label="iPhone: rejected", directory=S.iphone_rejected_dir, collapsed=True),
         Images(label="Webcam", directory=S.images_path / "webcam", collapsed=True),
     ]),
