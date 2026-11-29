@@ -13,6 +13,14 @@ from viewer.sections.geometry import undistort
 from viewer.sections.settings import Settings as S
 from viewer.sections.utils import check_dir
 
+# Quality limits are given in px at REF_WIDTH image width. They are scaled by
+# (image width / REF_WIDTH): the same angular accuracy is more px on a 4284 px iPhone
+# photo than on a 1920 px webcam frame
+REF_WIDTH = 1920
+MIN_IMAGES = 10            # outlier pruning never drops below this many images
+BOARD_WARN_MM = 0.3        # board correction above this = poor print, reprint the board
+EDGE_FRAC = 0.10           # warn if no corner gets within this fraction of the image edge
+
 calib_data_path  = S.calib_dir
 check_dir(calib_data_path)
 
@@ -78,9 +86,10 @@ if not found_files:
 
 
 W, H = S.calib_image_size
-# px limits are given at calib_ref_width image width, scale them to this camera
-px_scale = W / S.calib_ref_width
-rms_good, rms_ok = S.calib_rms_good * px_scale, S.calib_rms_ok * px_scale
+# px limits are given at REF_WIDTH image width, scale them to this camera
+px_scale = W / REF_WIDTH
+# overall RMS below rms_good = good; below rms_ok = acceptable (rms_ok is also the per-image flag)
+rms_good, rms_ok = 0.5 * px_scale, 1.0 * px_scale   # px at REF_WIDTH
 cols = S.chessboard_dim[0]
 
 
@@ -94,7 +103,8 @@ def calibrate(obj_pts, img_pts):
     size = tuple(S.calib_image_size)
     if S.calib_release_object:
         rms, K, D, rv, tv, board, std_in, _, _, per_view = cv.calibrateCameraROExtended(
-            obj_pts, img_pts, size, cols - 1, None, None, criteria=S.calib_ro_criteria
+            obj_pts, img_pts, size, cols - 1, None, None,
+            criteria=(cv.TERM_CRITERIA_COUNT + cv.TERM_CRITERIA_EPS, 100, 1e-9),   # max iters, eps
         )
         board = board.reshape(-1, 3)
     else:
@@ -112,9 +122,10 @@ while True:
     ret, mtx, dist, rvecs, tvecs, std_in, per_view, board = calibrate(
         [obj_points_3D[i] for i in keep], [img_points_2D[i] for i in keep]
     )
-    limit = max(S.calib_prune_k * np.median(per_view), S.calib_prune_abs_px * px_scale)
+    # drop the worst image if its error > 2 × median error and > 0.5 px (at REF_WIDTH)
+    limit = max(2.0 * np.median(per_view), 0.5 * px_scale)
     worst = int(np.argmax(per_view))
-    if per_view[worst] <= limit or len(keep) <= S.calib_min_images:
+    if per_view[worst] <= limit or len(keep) <= MIN_IMAGES:
         break
     print(f"pruned {found_files[keep[worst]]}: {per_view[worst]:.3f} px > {limit:.3f} px, recalibrating")
     del keep[worst]
@@ -127,20 +138,20 @@ print(f"  {len(portrait)} portrait, {len(landscape)} landscape (all calibrated i
 
 
 def at_ref(px: float) -> str:
-    """px value + the same value at calib_ref_width, e.g. '1.340 px (0.600 px at 1920 px width)'."""
+    """px value + the same value at REF_WIDTH, e.g. '1.340 px (0.600 px at 1920 px width)'."""
     if px_scale == 1.0:
         return f"{px:.3f} px"
-    return f"{px:.3f} px ({px / px_scale:.3f} px at {S.calib_ref_width} px width)"
+    return f"{px:.3f} px ({px / px_scale:.3f} px at {REF_WIDTH} px width)"
 
 
 # Reprojection error: how far (in px) the detected corners are from where the
-# calibrated model puts them. Limits scale with the image width (see S.calib_rms_*).
+# calibrated model puts them. Limits scale with the image width (see rms_good / rms_ok).
 print(f"\nOverall reprojection error (RMS): {at_ref(ret)}")
 for i, err in zip(keep, per_view):
     flag = "  <- consider removing (blurry / bent board?)" if err > rms_ok else ""
     print(f"  {found_files[i]}: {err:.3f} px{flag}")
-if len(keep) <= S.calib_min_images and per_view.max() > limit:
-    print(f"  (pruning stopped at calib_min_images = {S.calib_min_images}, shoot more images)")
+if len(keep) <= MIN_IMAGES and per_view.max() > limit:
+    print(f"  (pruning stopped at MIN_IMAGES = {MIN_IMAGES}, shoot more images)")
 
 # How far the real (printed) board is from the ideal grid, as estimated by calibrateCameraRO
 if S.calib_release_object:
@@ -154,8 +165,8 @@ if S.calib_release_object:
     ]:
         k = int(np.argmax(d))
         print(f"\nBoard correction {name}: max {d.max():.2f} mm (corner row {k // cols}, col {k % cols})")
-        if d.max() > S.calib_board_warn_mm:
-            print(f"  > {S.calib_board_warn_mm} mm: {fix}")
+        if d.max() > BOARD_WARN_MM:
+            print(f"  > {BOARD_WARN_MM} mm: {fix}")
 
 # How well the data pins down the camera: 1-sigma uncertainty of each intrinsic.
 # Large values (e.g. > 1 % of fx, or cx/cy > ~10 px) = not enough tilted / edge shots.
@@ -169,7 +180,7 @@ print(f"dist = {np.round(dist.ravel(), 4)}")
 # (where the model has data) and on the image border (extrapolated if no corner gets there).
 all_corners = np.concatenate([img_points_2D[i].reshape(-1, 2) for i in keep]).astype(np.float32)
 data_shift = np.linalg.norm(undistort(all_corners, mtx, dist) - all_corners, axis=1).max()
-t = np.linspace(0, 1, S.lens_shift_samples)
+t = np.linspace(0, 1, 50)   # points per image edge when measuring distortion shift
 xs, ys = t * (W - 1), t * (H - 1)
 border = np.concatenate([
     np.stack([xs, np.zeros_like(xs)], 1), np.stack([xs, np.full_like(xs, H - 1)], 1),
@@ -177,7 +188,7 @@ border = np.concatenate([
 ]).astype(np.float32)
 border_shift = np.linalg.norm(undistort(border, mtx, dist) - border, axis=1).max()
 
-edge_x, edge_y = S.calib_edge_frac * W, S.calib_edge_frac * H
+edge_x, edge_y = EDGE_FRAC * W, EDGE_FRAC * H
 missing = [side for side, reached in [
     ("left", all_corners[:, 0].min() < edge_x), ("right", all_corners[:, 0].max() > W - edge_x),
     ("top", all_corners[:, 1].min() < edge_y), ("bottom", all_corners[:, 1].max() > H - edge_y),
@@ -187,9 +198,10 @@ print(f"\nMax lens-correction shift where the corners are: {data_shift:.2f} px")
 print(f"Max lens-correction shift on the image border:   {border_shift:.2f} px"
       f"{'  (extrapolated, no corners there)' if missing else ''}")
 if missing:
-    print(f"  no corner within {S.calib_edge_frac:.0%} of the {', '.join(missing)} edge: distortion "
+    print(f"  no corner within {EDGE_FRAC:.0%} of the {', '.join(missing)} edge: distortion "
           "is not constrained there. Shoot close shots with the board in the image corners")
-if max(data_shift, border_shift) < S.lens_shift_negligible_px * px_scale:
+# max undistortion shift below 0.5 px (at REF_WIDTH) -> lens correction not needed
+if max(data_shift, border_shift) < 0.5 * px_scale:
     print("Lens distortion is negligible at this resolution, correction barely matters")
 else:
     print("Lens distortion is significant, keep lens correction on")
@@ -224,7 +236,9 @@ def pose_fit(K, D, idx):
 # (1) cross-fit: does each group's K, D fit the other group's photos about as well as its own?
 # (2) effect: how much does the combined calibration change the board distance (the distance
 # check is the measurement most sensitive to K; the gap measure is far less sensitive)?
-n_min = S.calib_orient_min_images
+# check thresholds. OpenCV's sigma assumes a perfect model and overstates differences, so it
+# is printed for information only (docs/research/combined-iphone-calibration.md)
+n_min = 8   # images needed in each orientation group for the check
 if min(len(portrait), len(landscape)) >= n_min:
     groups = {"portrait": portrait, "landscape": landscape}
     own = {name: calibrate_on_board(idx) for name, idx in groups.items()}
@@ -237,23 +251,27 @@ if min(len(portrait), len(landscape)) >= n_min:
     for name, a, b, k in zip(("fx", "fy", "cx", "cy"), vp, vl, sigmas):
         print(f"    {name}: {a:.1f} vs {b:.1f}  diff {a - b:+.1f} px = {k:.1f} sigma")
 
-    fit_lim, dist_lim = S.calib_orient_crossfit_px, S.calib_orient_dist_pct
+    # fit_lim: px at REF_WIDTH; max extra median per-image RMS when a group's photos are fitted
+    # with the other group's K, D (current data 0.01-0.03, old low-tilt data ~0.07). Absolute,
+    # not a ratio: a very low own RMS makes any ratio look large.
+    # dist_lim: %; max median |distance change| combined vs own calibration
+    fit_lim, dist_lim = 0.05, 0.5
     crossfit_ok = effect_ok = True
     effects = {}
     print(f"  cross-fit (median per-image RMS, own K vs other group's K; limit +{fit_lim} px "
-          f"at {S.calib_ref_width} px width):")
+          f"at {REF_WIDTH} px width):")
     for name, idx in groups.items():
         other = "landscape" if name == "portrait" else "portrait"
         rms_own, d_own = pose_fit(*own[name][:2], idx)
         rms_other, _ = pose_fit(*own[other][:2], idx)
         _, d_joint = pose_fit(mtx, dist, idx)
-        extra = (np.median(rms_other) - np.median(rms_own)) / px_scale   # px at calib_ref_width
+        extra = (np.median(rms_other) - np.median(rms_own)) / px_scale   # px at REF_WIDTH
         change = np.abs(d_joint / d_own - 1) * 100
         crossfit_ok &= extra <= fit_lim
         effect_ok &= np.median(change) <= dist_lim
         effects[name] = (change, np.abs(d_joint - d_own))
         print(f"    {name} photos: {np.median(rms_own):.3f} px own, {np.median(rms_other):.3f} px "
-              f"with {other} K -> {extra:+.3f} px at {S.calib_ref_width} px width")
+              f"with {other} K -> {extra:+.3f} px at {REF_WIDTH} px width")
     print(f"  effect of the combined calibration on board distance (limit {dist_lim} % median):")
     for name, (change, diff_mm) in effects.items():
         print(f"    {name} photos: median {np.median(change):.2f} % ({np.median(diff_mm):.1f} mm), "

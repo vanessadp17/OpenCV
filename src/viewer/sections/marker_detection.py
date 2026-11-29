@@ -16,12 +16,12 @@ def _params(refine: int) -> aruco.DetectorParameters:
 
 
 def make_detector() -> aruco.ArucoDetector:
-    dict_id, refine = S.aruco_dict, S.default_detector
-    return aruco.ArucoDetector(aruco.getPredefinedDictionary(dict_id), _params(refine))
+    refine = aruco.CORNER_REFINE_APRILTAG
+    return aruco.ArucoDetector(aruco.getPredefinedDictionary(S.aruco_dict), _params(refine))
 
 
 def _check_corners(
-    corners: np.ndarray, img_shape: tuple, margin: int = S.border_margin_px
+    corners: np.ndarray, img_shape: tuple, margin: int = 10   # px; corners closer to the edge = clipped marker
 ) -> bool:
     """True if there are 4 finite corners, all inside the image, forming a convex quad."""
     if corners.shape != (4, 2) or not np.all(np.isfinite(corners)):
@@ -61,7 +61,7 @@ def _check_laplacian_var(gray: np.ndarray, corners: np.ndarray) -> float:
 def check_marker(
     gray: np.ndarray,
     corners: np.ndarray,
-    min_area: float = S.min_marker_area_px,          # px², ~20x20 px marker
+    min_area: float = 400.0,                         # px², ~20x20 px marker; smaller = too far away
     min_sharpness: float = S.min_sharpness,   # size-normalised; tune for your camera
 ) -> tuple[bool, str]:
     """Validate one detection. Returns (ok, reason)."""

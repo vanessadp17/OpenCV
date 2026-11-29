@@ -5,7 +5,7 @@ by 1 % puts a 1 % error on every mm result.
 
 Marker: ID Settings.marker_pdf_id (or --id N) of Settings.aruco_dict, black square of
 Settings.marker_length_mm (110 mm), centred on an A4 portrait page, with a white quiet
-zone of Settings.marker_quiet_cells cells around it and a 100 mm ruler on the right to
+zone of one marker cell around it and a 100 mm ruler on the right to
 check the print scale. Each cell is drawn as an exact vector square, all in one fill, so
 neighbouring cells meet without hairline seams.
 
@@ -27,7 +27,8 @@ import numpy as np
 from cv2 import aruco
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from viewer.sections.pdf import FONT_MM, pt, text, vertical_ruler, write_pdf
+from viewer.sections.pdf import (A4_MM, FONT_MM, GAP_MM, LINE_SPACING, PRINT_MARGIN_MM, RULER_MM,
+                                 RULER_TICK_MM, TICK_MM, pt, text, vertical_ruler, write_pdf)
 from viewer.sections.settings import MARKER_IMAGE, Settings as S
 
 
@@ -47,28 +48,28 @@ def marker_cells(marker_id: int) -> np.ndarray:
 
 def marker_content(marker_id: int) -> str:
     """PDF drawing operators for the marker + ruler + text."""
-    page_w, page_h = S.marker_page_mm
+    page_w, page_h = A4_MM                                     # A4 portrait
     cells = marker_cells(marker_id)
     side = S.marker_length_mm
     cell = side / cells.shape[0]
-    quiet = S.marker_quiet_cells * cell
+    quiet = cell                                               # white quiet zone: 1 cell (ArUco needs >= 1)
     x0, top = (page_w - side) / 2, (page_h - side) / 2         # marker top-left, mm from page top-left
-    margin = S.marker_print_margin_mm
-    step = S.pdf_line_spacing * FONT_MM                         # baseline to baseline
+    margin = PRINT_MARGIN_MM
+    step = LINE_SPACING * FONT_MM                         # baseline to baseline
 
     def y_pdf(mm_from_top: float) -> float:                    # PDF y grows upward
         return page_h - mm_from_top
 
-    rl = S.marker_ruler_mm
-    rx = x0 + side + quiet + S.pdf_gap_mm
+    rl = RULER_MM
+    rx = x0 + side + quiet + GAP_MM
     above = [f"ArUco {dict_name(S.aruco_dict)}, ID {marker_id}: black square = {side:g} mm.",
              "Print at 100 % / Actual size, glue flat on a rigid board, do not fold or trim."]
     below = [f"Check with a ruler: right bar = {rl:g} mm, black square = {side:g} mm."]
 
     # everything must stay outside the quiet zone and inside the printable area
-    text_top = top - quiet - S.pdf_gap_mm - (len(above) - 1) * step - FONT_MM
-    text_bottom = top + side + quiet + S.pdf_gap_mm + len(below) * step
-    if (rx + S.pdf_tick_mm > page_w - margin or text_top < margin or text_bottom > page_h - margin
+    text_top = top - quiet - GAP_MM - (len(above) - 1) * step - FONT_MM
+    text_bottom = top + side + quiet + GAP_MM + len(below) * step
+    if (rx + TICK_MM > page_w - margin or text_top < margin or text_bottom > page_h - margin
             or rl > page_h - 2 * margin):
         raise SystemExit("Marker + quiet zone + ruler / text do not fit on the page, use a smaller marker")
 
@@ -77,14 +78,14 @@ def marker_content(marker_id: int) -> str:
                for r, c in np.argwhere(cells)]
     ops = ["0 g", "\n".join(squares) + " f"]
 
-    # vertical ruler right of the marker, vertically centred, ticks every marker_ruler_tick_mm
-    ops += vertical_ruler(rx, y_pdf((page_h + rl) / 2), rl, S.marker_ruler_tick_mm)
+    # vertical ruler right of the marker, vertically centred
+    ops += vertical_ruler(rx, y_pdf((page_h + rl) / 2), rl, RULER_TICK_MM)
 
     # text: lines above the quiet zone (last line closest to it), lines below it
     for i, line in enumerate(reversed(above)):
-        ops.append(text(x0, y_pdf(top - quiet - S.pdf_gap_mm - i * step), line))
+        ops.append(text(x0, y_pdf(top - quiet - GAP_MM - i * step), line))
     for i, line in enumerate(below, 1):
-        ops.append(text(x0, y_pdf(top + side + quiet + S.pdf_gap_mm + i * step), line))
+        ops.append(text(x0, y_pdf(top + side + quiet + GAP_MM + i * step), line))
     return "\n".join(ops)
 
 
@@ -93,7 +94,7 @@ if __name__ == "__main__":
     ap.add_argument("--id", type=int, default=S.marker_pdf_id, help="marker ID to print")
     marker_id = ap.parse_args().id
     path = MARKER_IMAGE / S.marker_pdf_name.format(mm=S.marker_length_mm, id=marker_id)
-    write_pdf(path, marker_content(marker_id), S.marker_page_mm)
+    write_pdf(path, marker_content(marker_id), A4_MM)
     print(f"Saved {path}")
     print(f"Print at 100 % (Actual size), check the ruler and the {S.marker_length_mm:g} mm square, "
           "glue it flat on something rigid.")

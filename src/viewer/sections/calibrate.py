@@ -9,6 +9,11 @@ sys.path.insert(0, str(REPO_ROOT))
 from viewer.sections.exif import read_exif
 from viewer.sections.settings import Settings as S
 
+# find_board(): flags for the fast detection on the downscaled copy, and for the full-res
+# findChessboardCornersSB refinement (calib_corner_method "sb")
+DETECT_FLAGS = cv.CALIB_CB_NORMALIZE_IMAGE | cv.CALIB_CB_EXHAUSTIVE
+SB_FLAGS = cv.CALIB_CB_NORMALIZE_IMAGE | cv.CALIB_CB_EXHAUSTIVE | cv.CALIB_CB_ACCURACY
+
 
 # ------------------------------------------------------------ orientation
 # A phone stores every photo in the sensor frame (iPhone: 5712x4284) and only sets the
@@ -200,11 +205,11 @@ def find_board(gray: np.ndarray, method: str | None = S.calib_corner_method) -> 
       None     -> no refinement (rough corners scaled up, good enough for coverage)
     """
     dim = S.chessboard_dim
-    scale = min(1.0, S.calib_detect_max_side / max(gray.shape))
+    scale = min(1.0, 2000 / max(gray.shape))   # px; detect on a copy downscaled to this max side (fast gate)
     small = gray if scale == 1.0 else cv.resize(
         gray, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA
     )
-    ok, corners = cv.findChessboardCornersSB(small, dim, flags=S.chessboard_detect_flags)
+    ok, corners = cv.findChessboardCornersSB(small, dim, flags=DETECT_FLAGS)
     if not ok:
         return None
     # pixel-centre aware mapping from the small image back to full res
@@ -214,12 +219,10 @@ def find_board(gray: np.ndarray, method: str | None = S.calib_corner_method) -> 
     if method is None:
         return corners
     if method == "sb":
-        if scale == 1.0 and S.chessboard_sb_flags == S.chessboard_detect_flags:
-            return corners
-        ok, fine = cv.findChessboardCornersSB(gray, dim, flags=S.chessboard_sb_flags)
+        ok, fine = cv.findChessboardCornersSB(gray, dim, flags=SB_FLAGS)
         return _canonical_order(fine) if ok else None
     if method == "subpix":
-        half = int(round(_square_px(corners) * S.calib_subpix_win_frac))
-        half = int(np.clip(half, S.calib_subpix_win_min, S.calib_subpix_win_max))
+        half = int(round(_square_px(corners) * 0.25))   # cornerSubPix half-window = 0.25 × square side
+        half = int(np.clip(half, 3, 40))   # px; clamp: 3 (low-res webcams) .. 40 (24 MP phone images)
         return cv.cornerSubPix(gray, corners, (half, half), (-1, -1), S.termination_criteria)
     raise ValueError(f'unknown corner method "{method}", use "sb" or "subpix"')

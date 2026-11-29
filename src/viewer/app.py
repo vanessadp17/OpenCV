@@ -23,16 +23,16 @@ from viewer.sources import Source
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 
-@lru_cache(maxsize=S.viewer_thumb_cache)
+@lru_cache(maxsize=512)
 def _thumbnail(path: str, mtime: float) -> bytes | None:
     """JPEG thumbnail; mtime is part of the cache key so a rewritten file is re-read."""
     img = cv.imread(path, cv.IMREAD_COLOR)
     if img is None:
         return None
-    k = S.viewer_thumb_px / max(img.shape[:2])
+    k = 480 / max(img.shape[:2])   # px; longest side of grid thumbnails
     if k < 1:
         img = cv.resize(img, None, fx=k, fy=k, interpolation=cv.INTER_AREA)
-    ok, buf = cv.imencode(".jpg", img, [cv.IMWRITE_JPEG_QUALITY, S.viewer_thumb_quality])
+    ok, buf = cv.imencode(".jpg", img, [cv.IMWRITE_JPEG_QUALITY, 80])
     return buf.tobytes() if ok else None
 
 

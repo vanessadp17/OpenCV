@@ -18,13 +18,17 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from viewer.sections.pdf import FONT_MM, pt, text, vertical_ruler, write_pdf
+from viewer.sections.pdf import (A4_MM, FONT_MM, GAP_MM, PRINT_MARGIN_MM, RULER_MM, RULER_TICK_MM,
+                                 TICK_MM, pt, text, vertical_ruler, write_pdf)
 from viewer.sections.settings import Settings as S
+
+PAGE_MM = A4_MM[::-1]   # A4 landscape (width, height)
+QUIET_MM = 8.0          # white zone around the board, no ruler / text inside it
 
 
 def board_content() -> str:
     """PDF drawing operators for the board + ruler + text."""
-    page_w, page_h = S.board_page_mm
+    page_w, page_h = PAGE_MM
     inner_cols, inner_rows = S.chessboard_dim
     cols, rows = inner_cols + 1, inner_rows + 1
     sq = S.checker_square_mm
@@ -32,9 +36,9 @@ def board_content() -> str:
     x0, top = (page_w - board_w) / 2, (page_h - board_h) / 2   # board top-left, mm from page top-left
 
     # everything must stay outside the quiet zone and inside the printable area
-    side = x0 - S.board_quiet_mm - S.board_print_margin_mm      # free mm left / right
-    band = top - S.board_quiet_mm - S.board_print_margin_mm     # free mm above / below
-    if side < S.pdf_tick_mm + 5 or band < FONT_MM or S.board_ruler_mm > page_h - 2 * S.board_print_margin_mm:
+    side = x0 - QUIET_MM - PRINT_MARGIN_MM      # free mm left / right
+    band = top - QUIET_MM - PRINT_MARGIN_MM     # free mm above / below
+    if side < TICK_MM + 5 or band < FONT_MM or RULER_MM > page_h - 2 * PRINT_MARGIN_MM:
         raise SystemExit("Board + quiet zone + ruler / text do not fit on the page, use smaller squares")
 
     def y_pdf(mm_from_top: float) -> float:                   # PDF y grows upward
@@ -47,18 +51,18 @@ def board_content() -> str:
                 x, y = x0 + c * sq, y_pdf(top + (r + 1) * sq)
                 ops.append(f"{pt(x)} {pt(y)} {pt(sq)} {pt(sq)} re f")
 
-    # vertical ruler right of the board, ticks every board_ruler_tick_mm
-    rl = S.board_ruler_mm
-    rx = x0 + board_w + S.board_quiet_mm + S.pdf_gap_mm
+    # vertical ruler right of the board
+    rl = RULER_MM
+    rx = x0 + board_w + QUIET_MM + GAP_MM
     ry0 = y_pdf((page_h + rl) / 2)                             # bottom end, vertically centred
-    ops += vertical_ruler(rx, ry0, rl, S.board_ruler_tick_mm)
+    ops += vertical_ruler(rx, ry0, rl, RULER_TICK_MM)
 
     # one text line above and one below the board
     lines = [
-        (S.board_print_margin_mm + FONT_MM,
+        (PRINT_MARGIN_MM + FONT_MM,
          f"{cols} x {rows} squares of {sq:g} mm = {inner_cols} x {inner_rows} inner corners. "
          f"Print at 100 % / Actual size, glue flat on a rigid board, do not fold."),
-        (page_h - S.board_print_margin_mm,
+        (page_h - PRINT_MARGIN_MM,
          f"Check with a ruler: right bar = {rl:g} mm, {inner_cols} squares = {inner_cols * sq:g} mm."),
     ]
     for mm_from_top, line in lines:
@@ -67,6 +71,6 @@ def board_content() -> str:
 
 
 if __name__ == "__main__":
-    write_pdf(S.board_pdf_path, board_content(), S.board_page_mm)
+    write_pdf(S.board_pdf_path, board_content(), PAGE_MM)
     print(f"Saved {S.board_pdf_path}")
     print("Print at 100 % (Actual size), measure the ruler, glue it flat on something rigid.")

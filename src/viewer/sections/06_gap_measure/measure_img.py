@@ -13,7 +13,7 @@ For every annotated image:
    and one line per arm go in a header band; save the image + JSON to
    Settings.model_dir and return the widths in mm
 
-The gap must lie on (roughly) the same plane as the marker. Tunables: settings.py.
+The gap must lie on (roughly) the same plane as the marker.
 
     python measure_img.py [--show] [--n N]   (N default: Settings.gap_sections)
 """
@@ -37,6 +37,10 @@ COCO_PATH = S.coco_dir
 INPUT_DIR = S.data_dir
 OUTPUT_DIR = S.model_dir
 SHOW = "--show" in sys.argv           # preview each result: any key = next, q = quit
+
+OVERLAY_ALPHA = 0.3                   # polygon overlay opacity
+TAG_SCALE = 1.2                       # arm tag / junction type font × draw_scale
+JUNCTION_COLOR = (255, 0, 255)        # BGR; junction circles + type
 
 
 # ------------------------------------------------------------------ drawing
@@ -94,7 +98,7 @@ def _header(out: np.ndarray, lines: list[tuple[str, tuple]], scale: float,
     while max(cv.getTextSize(t, S.font, s, thickness)[0][0] for t, _ in lines) > max_w:
         s *= S.gap_font_shrink                             # shrink to fit narrow images
     (_, th), base = cv.getTextSize("Ag", S.font, s, thickness)
-    row = th + base + int(S.gap_band_line_gap * th)
+    row = th + base + int(0.5 * th)    # 0.5 × text height between header lines
     pad = S.gap_band_pad_px // 2
     band = 2 * pad + row * len(lines)
     out = cv.copyMakeBorder(out, band, 0, 0, 0, cv.BORDER_CONSTANT, value=S.gap_label_bg)
@@ -114,12 +118,12 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
     """
     out = frame.copy()
     scale, thickness = draw_scale(out)
-    off = S.gap_label_offset * thickness
+    off = 8 * thickness    # label distance from its point
 
     overlay = out.copy()
     for poly in polygons_px:
         cv.fillPoly(overlay, [poly.astype(np.int32)], S.yellow, S.line)
-    out = cv.addWeighted(overlay, S.gap_overlay_alpha, out, 1.0 - S.gap_overlay_alpha, 0)
+    out = cv.addWeighted(overlay, OVERLAY_ALPHA, out, 1.0 - OVERLAY_ALPHA, 0)
     cv.polylines(out, [marker.astype(np.int32)], True, S.green, thickness, S.line)
 
     arms = [arm for gap in gaps for arm in gap["arms"]]
@@ -129,16 +133,16 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
     # 1. centre lines and junctions underneath ...
     for arm, color in zip(arms, colors):
         line = np.round(arm["polyline_px"]).astype(np.int32)
-        cv.polylines(out, [line], arm["closed"], color, S.gap_centre_line_px * thickness, S.line)
+        cv.polylines(out, [line], arm["closed"], color, 1 * thickness, S.line)  # centre line
         mid = _ipt(line[len(line) // 2])
-        tags.append((f"A{arm['id']}", (mid[0] + off, mid[1] - off), S.gap_tag_scale * scale, color))
+        tags.append((f"A{arm['id']}", (mid[0] + off, mid[1] - off), TAG_SCALE * scale, color))
     for gap in gaps:
         for j in gap["junctions"]:
             c = _ipt(j["centre_px"])
-            cv.circle(out, c, max(int(round(j["radius_px"])), thickness), S.gap_junction_color,
+            cv.circle(out, c, max(int(round(j["radius_px"])), thickness), JUNCTION_COLOR,
                       thickness, S.line)
             tags.append((j["type"], (c[0] + int(j["radius_px"]) + off, c[1]),
-                         S.gap_tag_scale * scale, S.gap_junction_color))
+                         TAG_SCALE * scale, JUNCTION_COLOR))
             j_types[j["type"]] += 1
 
     # 2. ... then every section's line between its two points, points on top
@@ -148,7 +152,7 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
             cv.line(out, _ipt(sec["p1_px"]), _ipt(sec["p2_px"]), S.green, thickness, S.line)
         for sec in secs:
             for p in (sec["p1_px"], sec["p2_px"]):
-                cv.circle(out, _ipt(p), S.gap_point_radius * thickness, S.red, -1, S.line)
+                cv.circle(out, _ipt(p), 1 * thickness, S.red, -1, S.line)  # end-point radius
         # section labels: this arm's min and max first, then the rest
         if secs:
             ws = [sec["gap_mm"] for sec in secs]
@@ -156,7 +160,7 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
             for i, sec in enumerate(secs):
                 right = max(_ipt(sec["p1_px"]), _ipt(sec["p2_px"]))
                 lab = (f"{sec['gap_mm']:.1f}", (right[0] + off, right[1] + off // 2),
-                       S.gap_label_scale * scale, S.blue)
+                       1.1 * scale, S.blue)   # section label font
                 (extremes if i in first else others).append(lab)
             widths += ws
 

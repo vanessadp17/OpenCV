@@ -20,7 +20,7 @@ def redistort(pts: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray) -> np
 
 def draw_scale(frame: np.ndarray) -> tuple[float, int]:
     """Font scale / line thickness that stay readable on large photos."""
-    scale = max(frame.shape[1] / S.draw_ref_width, 1.0)
+    scale = max(frame.shape[1] / 1000, 1.0)   # 1000 px wide = scale 1
     return scale, max(int(scale), 1)
 
 

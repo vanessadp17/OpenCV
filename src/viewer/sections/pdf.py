@@ -6,10 +6,17 @@ them as PDF points with enough decimals that nothing is rounded away.
 """
 from pathlib import Path
 
-from viewer.sections.settings import Settings as S
-
 PT_PER_MM = 72 / 25.4
-FONT_MM = S.pdf_font_pt / PT_PER_MM          # text height in mm
+A4_MM = (210.0, 297.0)          # A4 portrait (width, height); landscape = A4_MM[::-1]
+PRINT_MARGIN_MM = 5.0           # keep content this far from the paper edge (printer limit)
+FONT_PT = 9                     # text size
+FONT_MM = FONT_PT / PT_PER_MM   # text height in mm
+LINE_SPACING = 1.4              # baseline-to-baseline distance, in text heights
+LINE_MM = 0.3                   # ruler bar / tick thickness
+TICK_MM = 3.0                   # length of a ruler end tick (others are half)
+RULER_MM = 100.0                # scale-check bar printed beside the target
+RULER_TICK_MM = 10.0            # tick spacing on that bar
+GAP_MM = 2.0                    # ruler / text sit this far outside the quiet zone
 
 
 def pt(mm: float) -> str:
@@ -20,20 +27,20 @@ def pt(mm: float) -> str:
 def vertical_ruler(x: float, y_bottom: float, length: float, tick_step: float) -> list[str]:
     """Scale-check bar at x (mm), from y_bottom (mm) upward, with a tick every tick_step mm
     pointing right; end ticks are full length, the others half."""
-    line = S.pdf_line_mm
+    line = LINE_MM
     ops = [f"{pt(x - line / 2)} {pt(y_bottom)} {pt(line)} {pt(length)} re f"]
     n_ticks = int(round(length / tick_step))
     for k in range(n_ticks + 1):
         ty = y_bottom + k * tick_step
-        tick = S.pdf_tick_mm if k in (0, n_ticks) else S.pdf_tick_mm / 2
+        tick = TICK_MM if k in (0, n_ticks) else TICK_MM / 2
         ops.append(f"{pt(x)} {pt(ty - line / 2)} {pt(tick)} {pt(line)} re f")
     return ops
 
 
 def text(x: float, y: float, line: str) -> str:
-    """One line of Helvetica at S.pdf_font_pt, baseline-left at (x, y) mm."""
+    """One line of Helvetica at FONT_PT, baseline-left at (x, y) mm."""
     line = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-    return f"BT /F1 {S.pdf_font_pt:g} Tf {pt(x)} {pt(y)} Td ({line}) Tj ET"
+    return f"BT /F1 {FONT_PT:g} Tf {pt(x)} {pt(y)} Td ({line}) Tj ET"
 
 
 def write_pdf(path: Path, content: str, page_mm: tuple[float, float]) -> None:

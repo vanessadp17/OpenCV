@@ -38,12 +38,20 @@ from viewer.sections.settings import Settings as S
 from viewer.sections.utils import check_dir
 
 SENSOR_SIZE = tuple(S.image_sizes["iphone"])  # (width, height) as stored; coverage is counted here
-GRID_COLS, GRID_ROWS = S.vet_coverage_grid
+GRID_COLS, GRID_ROWS = (3, 3)                 # image regions (cols, rows) that must all contain corners
 REGION_NAMES = {                              # names for a 3x3 grid, fallback "cell (c, r)"
     (0, 0): "top-left", (1, 0): "top", (2, 0): "top-right",
     (0, 1): "left", (1, 1): "centre", (2, 1): "right",
     (0, 2): "bottom-left", (1, 2): "bottom", (2, 2): "bottom-right",
 }
+TILT_DEG = 25.0             # deg; board tilted more than this counts as a "tilted" shot
+CLOSE_BOARD_FRAC = 0.35     # board hull area / image area above this = "close" shot
+MIN_CELL_CORNERS = 20       # corners (over all images) needed for a region to be covered
+MIN_IMAGES = 30             # accepted images wanted
+MIN_TILTED = 10             # tilted shots wanted
+MIN_CLOSE = 3               # close shots wanted
+MIN_PER_ORIENTATION = 15    # accepted shots wanted held portrait AND landscape
+MAP_ALPHA = 0.35            # opacity of the red fill on uncovered regions
 
 
 def lens_key(exif: dict) -> tuple | None:
@@ -96,7 +104,7 @@ def analyse(path: Path) -> dict:
     area_frac = cv.contourArea(cv.convexHull(pts)) / (w * h)
 
     # tilt between board normal and camera axis, with a rough focal length guess
-    f = S.vet_focal_guess_frac * w
+    f = 1.0 * w                               # rough focal length = 1.0 x image width (iPhone 1x lens)
     K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]])
     _, rvec, _ = cv.solvePnP(board_object_points(), pts, K, None)
     R, _ = cv.Rodrigues(rvec)
@@ -124,7 +132,7 @@ def coverage(all_pts: list[np.ndarray]) -> np.ndarray:
 def save_map(all_pts: list[np.ndarray], counts: np.ndarray) -> None:
     """Coverage picture (sensor frame = landscape): corners of every accepted photo, uncovered regions in red."""
     w, h = SENSOR_SIZE
-    k = S.vet_map_max_side / max(w, h)
+    k = 1000 / max(w, h)                      # px; longest side of the saved coverage map
     mw, mh = int(w * k), int(h * k)
     canvas = np.full((mh, mw, 3), 255, np.uint8)
     overlay = canvas.copy()
@@ -132,10 +140,10 @@ def save_map(all_pts: list[np.ndarray], counts: np.ndarray) -> None:
         for c in range(GRID_COLS):
             x0, y0 = int(c * mw / GRID_COLS), int(r * mh / GRID_ROWS)
             x1, y1 = int((c + 1) * mw / GRID_COLS), int((r + 1) * mh / GRID_ROWS)
-            if counts[r, c] < S.vet_min_cell_corners:
+            if counts[r, c] < MIN_CELL_CORNERS:
                 cv.rectangle(overlay, (x0, y0), (x1, y1), S.red, -1)
             cv.rectangle(canvas, (x0, y0), (x1, y1), (160, 160, 160), 1)
-    canvas = cv.addWeighted(overlay, S.vet_map_alpha, canvas, 1 - S.vet_map_alpha, 0)
+    canvas = cv.addWeighted(overlay, MAP_ALPHA, canvas, 1 - MAP_ALPHA, 0)
     for i, pts in enumerate(all_pts):
         color = S.gap_arm_colors[i % len(S.gap_arm_colors)]
         hull = cv.convexHull((pts * k).astype(np.int32))
@@ -156,7 +164,7 @@ def main() -> None:
 
     # convert HEIC first (OpenCV can't read it)
     for p in sorted(S.iphone_inbox_dir.iterdir()):
-        if p.suffix.lower() in S.heic_exts:
+        if p.suffix.lower() in {".heic", ".heif"}:  # HEIC/HEIF photo extensions
             print(f"{p.name}: converting HEIC -> JPG")
             convert_heic(p)
 
@@ -206,19 +214,19 @@ def main() -> None:
     all_pts = [a["pts"] for a in accepted]
     counts = coverage(all_pts)
     save_map(all_pts, counts)
-    n_tilted = sum(a["tilt"] >= S.vet_tilt_deg for a in accepted)
-    n_close = sum(a["area_frac"] >= S.vet_close_board_frac for a in accepted)
+    n_tilted = sum(a["tilt"] >= TILT_DEG for a in accepted)
+    n_close = sum(a["area_frac"] >= CLOSE_BOARD_FRAC for a in accepted)
     n_portrait = sum(a["orientation"] in (6, 8) for a in accepted)
     n_landscape = len(accepted) - n_portrait
     empty = [REGION_NAMES.get((c, r), f"cell ({c}, {r})")
              for r in range(GRID_ROWS) for c in range(GRID_COLS)
-             if counts[r, c] < S.vet_min_cell_corners]
+             if counts[r, c] < MIN_CELL_CORNERS]
 
-    print(f"\nAccepted total : {len(accepted)} / {S.vet_min_images}")
-    print(f"Tilted (>{S.vet_tilt_deg:.0f} deg): {n_tilted} / {S.vet_min_tilted}")
-    print(f"Close (board >{S.vet_close_board_frac:.0%}): {n_close} / {S.vet_min_close}")
+    print(f"\nAccepted total : {len(accepted)} / {MIN_IMAGES}")
+    print(f"Tilted (>{TILT_DEG:.0f} deg): {n_tilted} / {MIN_TILTED}")
+    print(f"Close (board >{CLOSE_BOARD_FRAC:.0%}): {n_close} / {MIN_CLOSE}")
     print(f"Portrait / landscape: {n_portrait} / {n_landscape} "
-          f"(want {S.vet_min_per_orientation} of each)")
+          f"(want {MIN_PER_ORIENTATION} of each)")
     print(f"Regions without corners (sensor frame, phone held landscape): "
           f"{', '.join(empty) if empty else 'none'}")
     print(f"Coverage map: {S.vet_map_path}")
@@ -226,16 +234,16 @@ def main() -> None:
     todo = []
     if empty:
         todo.append(f"put the board in the {', '.join(empty)} of the frame")
-    if n_tilted < S.vet_min_tilted:
-        todo.append(f"{S.vet_min_tilted - n_tilted} more shots with the board tilted 30-45 deg")
-    if n_close < S.vet_min_close:
-        todo.append(f"{S.vet_min_close - n_close} more close shots, board filling most of the frame "
+    if n_tilted < MIN_TILTED:
+        todo.append(f"{MIN_TILTED - n_tilted} more shots with the board tilted 30-45 deg")
+    if n_close < MIN_CLOSE:
+        todo.append(f"{MIN_CLOSE - n_close} more close shots, board filling most of the frame "
                     "(phone ~25 cm from the board, put it in the image corners too)")
     for name, n in (("portrait", n_portrait), ("landscape", n_landscape)):
-        if n < S.vet_min_per_orientation:
-            todo.append(f"{S.vet_min_per_orientation - n} more shots with the phone held {name}")
-    if len(accepted) < S.vet_min_images:
-        todo.append(f"{S.vet_min_images - len(accepted)} more good photos in total")
+        if n < MIN_PER_ORIENTATION:
+            todo.append(f"{MIN_PER_ORIENTATION - n} more shots with the phone held {name}")
+    if len(accepted) < MIN_IMAGES:
+        todo.append(f"{MIN_IMAGES - len(accepted)} more good photos in total")
     if todo:
         print("\nNOT enough yet. Next batch:\n  - " + "\n  - ".join(todo))
     else:

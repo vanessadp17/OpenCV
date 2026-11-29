@@ -13,6 +13,19 @@ from viewer.sections.settings import Settings as S
 
 WINDOW = "mode_2: pick point pairs"
 
+# point picker window (sizes in screen px; zoom is relative)
+ZOOM_STEP = 1.25    # zoom factor per wheel notch / "+" (zoom out = 1 / step)
+LINE_PX = 1         # px; line / marker / text thickness in the window
+TAG_SCALE = 1.0     # font scale of the live "#k x.x mm" tags
+# keys (cv.waitKey codes): Enter/Space confirm, q/Esc cancel, u/Backspace undo
+# (Backspace is 8, or 127 on macOS)
+KEYS_CONFIRM = (13, 32)
+KEYS_CANCEL = (ord("q"), 27)
+KEYS_UNDO = (ord("u"), 8, 127)
+
+# saved annotation
+LABEL_OFFSET = 12   # × line thickness; label distance above / below the line
+
 Point = tuple[float, float]
 Pair = tuple[Point, Point]
 
@@ -21,7 +34,7 @@ Pair = tuple[Point, Point]
 def pick_point_pairs(
     frame: np.ndarray,
     measure: Callable[[Point, Point], float] | None = None,
-    display_max: int = S.manual_display_max,
+    display_max: int = 1280,  # px; longest window side at zoom x1
 ) -> list[Pair] | None:
     """Let the user click any number of two-point lines on the image, with zoom and pan.
 
@@ -41,7 +54,7 @@ def pick_point_pairs(
     H, W = frame.shape[:2]
     fit = min(display_max / max(W, H), 1.0)            # whole image fits on screen at zoom 1
     disp_w, disp_h = int(W * fit), int(H * fit)
-    max_zoom = S.manual_max_zoom
+    max_zoom = 40.0  # highest zoom factor
 
     points: list[Point] = []                           # flat; pairs are (0,1), (2,3), ...
     mm_cache: list[float] = []                         # live measurement per complete pair
@@ -91,7 +104,7 @@ def pick_point_pairs(
             # some cv2 builds lack getMouseWheelDelta; the delta is the high 16 bits
             # of flags, so its sign is the sign of flags (> 0 = wheel up)
             delta = cv.getMouseWheelDelta(flags) if hasattr(cv, "getMouseWheelDelta") else flags
-            zoom_at(S.manual_zoom_step if delta > 0 else 1.0 / S.manual_zoom_step,
+            zoom_at(ZOOM_STEP if delta > 0 else 1.0 / ZOOM_STEP,
                     x, y)
         elif event == cv.EVENT_RBUTTONDOWN:
             mouse["drag"] = (x, y)
@@ -112,7 +125,8 @@ def pick_point_pairs(
             # warpAffine keeps the sub-pixel offset, so clicks map back exactly
             M = np.float32([[disp_w / cw, 0, -(view["x0"] - x0) * disp_w / cw],
                             [0, disp_h / ch, -(view["y0"] - y0) * disp_h / ch]])
-            interp = (cv.INTER_NEAREST if view["zoom"] * fit > S.manual_nearest_zoom
+            # above 2.0 screen px per image px, draw pixels as blocks
+            interp = (cv.INTER_NEAREST if view["zoom"] * fit > 2.0
                       else cv.INTER_AREA)
             canvas = cv.warpAffine(frame[y0:y1, x0:x1], M, (disp_w, disp_h), flags=interp)
 
@@ -127,48 +141,49 @@ def pick_point_pairs(
             # markers drawn in display space: constant size at any zoom
             for k, (p1, p2) in enumerate(current):
                 a, b = to_display(p1), to_display(p2)
-                cv.line(canvas, a, b, S.yellow, S.manual_line_px, S.line)
+                cv.line(canvas, a, b, S.yellow, LINE_PX, S.line)
                 tag = f"#{k + 1}" + (f" {mm_cache[k]:.1f} mm" if measure is not None else "")
-                (tw, th), base = cv.getTextSize(tag, S.font, S.manual_tag_scale, S.manual_line_px)
-                org = (max(a, b)[0] + S.manual_tag_offset, (a[1] + b[1]) // 2 + th // 2)
-                pad = S.manual_tag_pad
+                (tw, th), base = cv.getTextSize(tag, S.font, TAG_SCALE, LINE_PX)
+                org = (max(a, b)[0] + 10, (a[1] + b[1]) // 2 + th // 2)  # tag 10 px right of the line
+                pad = 2  # px; white box padding around a tag
                 cv.rectangle(canvas, (org[0] - pad, org[1] - th - pad),
                              (org[0] + tw + pad, org[1] + base + pad), S.gap_label_bg, -1)
-                cv.putText(canvas, tag, org, S.font, S.manual_tag_scale, S.blue,
-                           S.manual_line_px, S.line)
+                cv.putText(canvas, tag, org, S.font, TAG_SCALE, S.blue,
+                           LINE_PX, S.line)
             for p in points:
                 d = to_display(p)
-                cv.circle(canvas, d, S.manual_marker_radius, S.red, S.manual_line_px, S.line)
-                cv.drawMarker(canvas, d, S.red, cv.MARKER_CROSS, S.manual_marker_cross,
-                              S.manual_line_px)
+                cv.circle(canvas, d, 6, S.red, LINE_PX, S.line)  # 6 px circle radius
+                cv.drawMarker(canvas, d, S.red, cv.MARKER_CROSS, 10,  # 10 px cross size
+                              LINE_PX)
 
             hint = (f"zoom x{view['zoom']:.1f} | {len(current)} lines | click pairs "
                     "u=undo r=reset wheel/+-=zoom right-drag/wasd=pan 0=fit Enter=ok q=cancel")
-            cv.rectangle(canvas, (0, 0), (disp_w, S.manual_hint_height), S.gap_label_bg, -1)
-            cv.putText(canvas, hint, S.manual_hint_org, S.font, S.manual_hint_scale, S.red,
-                       S.manual_line_px, S.line)
+            cv.rectangle(canvas, (0, 0), (disp_w, 22), S.gap_label_bg, -1)  # 22 px hint bar
+            # text at (6, 16) px inside the bar, font scale 1.0
+            cv.putText(canvas, hint, (6, 16), S.font, 1.0, S.red,
+                       LINE_PX, S.line)
             cv.imshow(WINDOW, canvas)
 
-            key = cv.waitKey(S.manual_wait_ms) & 0xFF
-            if key in S.manual_keys_confirm and current:  # Enter / Space
+            key = cv.waitKey(20) & 0xFF  # 20 ms event-loop poll interval
+            if key in KEYS_CONFIRM and current:  # Enter / Space
                 if len(points) % 2:
                     print("unpaired last point dropped")
                 return current
-            if key in S.manual_keys_cancel:               # q / Esc
+            if key in KEYS_CANCEL:               # q / Esc
                 return None
-            if key in S.manual_keys_undo:                 # u / Backspace
+            if key in KEYS_UNDO:                 # u / Backspace
                 if points:
                     points.pop()
             elif key == ord("r"):
                 points.clear()
             elif key in (ord("+"), ord("=")):
-                zoom_at(S.manual_zoom_step, mouse["x"], mouse["y"])
+                zoom_at(ZOOM_STEP, mouse["x"], mouse["y"])
             elif key in (ord("-"), ord("_")):
-                zoom_at(1.0 / S.manual_zoom_step, mouse["x"], mouse["y"])
+                zoom_at(1.0 / ZOOM_STEP, mouse["x"], mouse["y"])
             elif key == ord("0"):
                 view.update(zoom=1.0, x0=0.0, y0=0.0)
             elif key in (ord("w"), ord("a"), ord("s"), ord("d")):
-                step = int(disp_w * S.manual_pan_fraction)
+                step = int(disp_w * 0.125)  # pan step: 1/8 of the window width
                 dx = {ord("a"): step, ord("d"): -step}.get(key, 0)
                 dy = {ord("w"): step, ord("s"): -step}.get(key, 0)
                 pan(dx, dy)
@@ -188,7 +203,7 @@ def annotate_gaps(
     out = frame.copy()
     scale, thickness = draw_scale(out)
     h, w = out.shape[:2]
-    font_scale = S.manual_label_scale * scale
+    font_scale = 1.5 * scale  # "#k x.x mm" label font × draw_scale
     pad = S.gap_label_pad_px
 
     if marker is not None:
@@ -204,12 +219,12 @@ def annotate_gaps(
         label = f"#{k + 1} {gap:.1f} mm"
         (tw, th), base = cv.getTextSize(label, S.font, font_scale, thickness)
         x = int(np.clip((p1[0] + p2[0]) // 2 - tw // 2, pad, w - tw - pad))
-        above = min(p1[1], p2[1]) - S.manual_label_offset * thickness - base
-        below = max(p1[1], p2[1]) + S.manual_label_offset * thickness + th
-        step = th + base + S.manual_label_step_pad
+        above = min(p1[1], p2[1]) - LABEL_OFFSET * thickness - base
+        below = max(p1[1], p2[1]) + LABEL_OFFSET * thickness + th
+        step = th + base + 10  # 10 px extra between stacked label positions
         # try above, below, then further out on both sides until a free spot is found
         candidates = [above, below]
-        for i in range(1, S.manual_label_tries):
+        for i in range(1, 15):  # 15 positions tried per side before giving up
             candidates += [above - i * step, below + i * step]
         valid = [y for y in candidates if th + pad <= y <= h - base - pad]
 

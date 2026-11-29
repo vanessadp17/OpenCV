@@ -15,8 +15,6 @@ Pipeline (see analyse_gap):
    station two points: the nearest polygon edge on each side along the marker-plane
    perpendicular (so a section never reaches into another arm); the line between them is
    the section, its length in mm the gap width
-
-Every tunable number is in settings.py (# 06_gap_measure).
 """
 from typing import Callable
 
@@ -28,6 +26,13 @@ from viewer.sections.settings import Settings as S
 # 8-neighbourhood as (dy, dx), in ring order (N, NE, E, SE, S, SW, W, NW)
 _RING = [(-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1)]
 _EPS = 1e-9
+
+RESAMPLE_PER_WIDTH = 4    # centre-line points per gap width
+SPUR_FACTOR = 1.5         # open branch shorter than this × width = thinning artefact
+CORNER_WINDOW = 3.0       # × width; direction window before/after a point (corners, tangents)
+AXIS_DEG = 15.0           # deg; within this of image axes = horizontal / vertical / "+"
+MAX_WIDTH_RATIO = 2.0     # drop a section wider than this × local mask width
+MASK_MIN_WIDTH_PX = 4     # px; warn when the gap is thinner than this in the mask
 
 
 # ------------------------------------------------------------------ polyline helpers
@@ -115,18 +120,19 @@ class _Mask:
         self.w0 = 2.0 * area / perim if perim > _EPS else 0.0          # rough gap width, image px
         lo, hi = poly.min(axis=0), poly.max(axis=0)
         span = float(max(hi - lo))
-        margin = S.gap_mask_margin_px
-        res = np.clip(S.gap_mask_px_per_width / max(self.w0, _EPS),
-                      S.gap_mask_res_min, S.gap_mask_res_max)
-        res = min(res, (S.gap_mask_max_side - 2 * margin) / max(span, _EPS))
+        margin = 4                       # px; empty border around the polygon in the mask
+        res = np.clip(12 / max(self.w0, _EPS),       # 12 mask px across the gap
+                      0.25, 4.0)    # mask px per image px clamp (4.0 upsamples thin gaps)
+        # 4000 px = mask side cap (float distance transform <= 64 MB)
+        res = min(res, (4000 - 2 * margin) / max(span, _EPS))
         self.res = float(res)                                           # mask px per image px
-        if self.w0 * self.res < S.gap_mask_min_width_px:
+        if self.w0 * self.res < MASK_MIN_WIDTH_PX:
             print(f"warning: gap only {self.w0 * self.res:.1f} px wide in the mask "
-                  f"(< {S.gap_mask_min_width_px}); arms/junctions may be unreliable")
+                  f"(< {MASK_MIN_WIDTH_PX}); arms/junctions may be unreliable")
         self.origin = lo - margin / self.res
         size = np.ceil((hi - lo) * self.res).astype(int) + 2 * margin + 1
         self.mask = np.zeros((size[1], size[0]), np.uint8)
-        shift = S.gap_mask_subpixel_bits                                # sub-pixel vertices
+        shift = 4                       # fillPoly sub-pixel bits (vertices at 1/16 px)
         pts = np.round(self.to_mask(poly) * (1 << shift)).astype(np.int32)
         cv.fillPoly(self.mask, [pts], 255, cv.LINE_8, shift)
         self.dt = cv.distanceTransform(self.mask, cv.DIST_L2, cv.DIST_MASK_PRECISE)
@@ -152,7 +158,8 @@ def _skeleton_graph(m: _Mask) -> tuple[dict, dict, float]:
     branches: id -> {"pts": (N, 2) px incl. node centres, "a": node, "b": node, "closed"}
     Returns (nodes, branches, reference gap width in image px).
     """
-    sk = cv.ximgproc.thinning(m.mask, thinningType=S.gap_thinning)
+    # Guo-Hall centre line (Zhang-Suen erases anti-diagonal arms, e.g. one stroke of an X)
+    sk = cv.ximgproc.thinning(m.mask, thinningType=cv.ximgproc.THINNING_GUOHALL)
     ys, xs = np.nonzero(sk)
     P = set(zip(ys.tolist(), xs.tolist()))
     if not P:
@@ -250,7 +257,7 @@ def _skeleton_graph(m: _Mask) -> tuple[dict, dict, float]:
         closed = end is None and len(path) > 2 and path[-1] in nbrs(path[0])
         if closed:
             add_branch(None, None, path + [path[0]], closed=True)
-        elif _length(np.array([img(q) for q in path])) >= S.gap_spur_factor * width:
+        elif _length(np.array([img(q) for q in path])) >= SPUR_FACTOR * width:
             add_branch(None, end, path)
 
     # dangling branch ends (fragments) become their own "end" nodes
@@ -284,7 +291,7 @@ def _oriented(br: dict, from_end: str) -> np.ndarray:
 # ------------------------------------------------------------------ 3. prune spurs
 def _prune(nodes: dict, branches: dict, width: float) -> None:
     """Remove short open side branches; heal junctions left with 2 branches."""
-    spur = S.gap_spur_factor * width
+    spur = SPUR_FACTOR * width
     changed = True
     while changed:
         changed = False
@@ -328,9 +335,9 @@ def _prune(nodes: dict, branches: dict, width: float) -> None:
 # ------------------------------------------------------------------ 4. corners
 def _split_corners(nodes: dict, branches: dict, m: _Mask, width: float) -> None:
     """Resample + smooth every branch, then split it where it turns sharply (L corner)."""
-    step = width / S.gap_resample_per_width
-    half = max(int(round(S.gap_smooth_window * width / step)), 1)
-    win = max(int(round(S.gap_corner_window * width / step)), 1)
+    step = width / RESAMPLE_PER_WIDTH
+    half = max(int(round(1.0 * width / step)), 1)   # smoothing half-window: 1.0 × width
+    win = max(int(round(CORNER_WINDOW * width / step)), 1)
     for bid in list(branches):
         br = branches[bid]
         closed = br["closed"]
@@ -343,7 +350,7 @@ def _split_corners(nodes: dict, branches: dict, m: _Mask, width: float) -> None:
         idx = range(n) if closed else range(win, n - win)
         for i in idx:
             ang[i] = _angle_deg(pts[i] - pts[(i - win) % n], pts[(i + win) % n] - pts[i])
-        cuts = [i for i in idx if ang[i] > S.gap_corner_deg and
+        cuts = [i for i in idx if ang[i] > 35.0 and  # deg; sharper turn splits an arm (L corner)
                 ang[i] >= ang[[(i + k) % n for k in range(-win, win + 1)]].max()]
         cuts = [c for j, c in enumerate(cuts) if j == 0 or c - cuts[j - 1] > win]
         if not cuts:
@@ -374,14 +381,14 @@ def _split_corners(nodes: dict, branches: dict, m: _Mask, width: float) -> None:
 # ------------------------------------------------------------------ 5. junctions + arms
 def _radius(nd: dict, width: float) -> float:
     """No-measure zone around a junction / corner, image px."""
-    return nd["half"] + S.gap_junction_pad * width
+    return nd["half"] + 1.0 * width     # + 1.0 × width pad (no sections inside)
 
 
 def _leaving_dir(pts: np.ndarray, r: float, width: float) -> np.ndarray | None:
     """Direction of a branch leaving its first point, fitted just outside the junction zone."""
     cum = _cumlen(pts)
     a = min(r, cum[-1] / 2)
-    b = min(r + S.gap_corner_window * width, cum[-1])
+    b = min(r + CORNER_WINDOW * width, cum[-1])
     d = _unit(_at(pts, cum, b) - _at(pts, cum, a))
     return d if d is not None else _unit(pts[-1] - pts[0])
 
@@ -393,7 +400,7 @@ def _axis_angle(d: np.ndarray) -> float:
 
 def _on_axis(d: np.ndarray) -> bool:
     ang = _axis_angle(d)
-    return ang <= S.gap_axis_deg or ang >= 90.0 - S.gap_axis_deg
+    return ang <= AXIS_DEG or ang >= 90.0 - AXIS_DEG
 
 
 def _pair_through(nodes: dict, branches: dict, width: float) -> dict:
@@ -417,7 +424,7 @@ def _pair_through(nodes: dict, branches: dict, width: float) -> dict:
                 if dirs[i] is None or dirs[j] is None or inc[i][0] == inc[j][0]:
                     continue
                 dev = 180.0 - _angle_deg(dirs[i], dirs[j])        # 0 = perfectly straight
-                if dev <= S.gap_straight_deg:
+                if dev <= 20.0:  # deg; max deviation to continue straight through
                     cand.append((dev, i, j))
         used, pairs = set(), 0
         for _, i, j in sorted(cand):
@@ -545,14 +552,14 @@ def _recentre(pts: np.ndarray, poly: np.ndarray, m: _Mask, width: float, closed:
     The skeleton comes from a re-scaled mask and is smoothed, so it can sit off the middle;
     this puts it on the exact polygon's centre. Points inside a junction / corner zone
     (`fixed`: [(centre, radius)]) or where the cross ray escapes through a notch keep
-    their place. Repeated S.gap_recentre_iters times (tangents follow the new line).
+    their place. Repeated twice (tangents follow the new line).
     """
-    step = width / S.gap_resample_per_width
-    half_t = S.gap_corner_window * width / 2.0
+    step = width / RESAMPLE_PER_WIDTH
+    half_t = CORNER_WINDOW * width / 2.0
     keep = np.zeros(len(pts), bool)
     for c, r in fixed:
         keep |= np.linalg.norm(pts - c, axis=1) < r
-    for _ in range(S.gap_recentre_iters):
+    for _ in range(2):                     # re-centre passes
         cum = _cumlen(pts)
         new = pts.copy()
         for i, c in enumerate(pts):
@@ -563,10 +570,11 @@ def _recentre(pts: np.ndarray, poly: np.ndarray, m: _Mask, width: float, closed:
                 continue
             nrm = np.array([-t[1], t[0]])
             e = _edges(poly, c, nrm)
-            if e is None or e[1] - e[0] > S.gap_max_width_ratio * 2.0 * max(m.half_width(c), _EPS):
+            if e is None or e[1] - e[0] > MAX_WIDTH_RATIO * 2.0 * max(m.half_width(c), _EPS):
                 continue
             new[i] = c + 0.5 * (e[0] + e[1]) * nrm
-        pts = _smooth(new, max(int(round(S.gap_recentre_smooth * width / step)), 1), closed)
+        # smoothing half-window after each pass: 0.5 × width
+        pts = _smooth(new, max(int(round(0.5 * width / step)), 1), closed)
     return pts
 
 
@@ -600,7 +608,7 @@ def analyse_gap(
     jid = {nid: k for k, nid in enumerate(
         (nid for nid, nd in nodes.items() if nd["kind"] in ("junction", "corner")), 1)}
     zones = [(nodes[nid]["centre"], _radius(nodes[nid], width)) for nid in jid]
-    step = width / S.gap_resample_per_width
+    step = width / RESAMPLE_PER_WIDTH
 
     # per arm: centre line re-centred on the exact polygon, open ends extended to the
     # polygon edge, junction positions along the arm, blocked zones, usable length
@@ -633,7 +641,7 @@ def analyse_gap(
             if arm["closed"] or nid is None:
                 continue
             if nodes[nid]["kind"] == "end":
-                pad = S.gap_end_pad * width
+                pad = 0.5 * width                  # kept free at open arm ends
                 blocked.append((at - pad, at + pad))
             else:
                 zone(nodes[nid]["centre"], _radius(nodes[nid], width))
@@ -643,7 +651,7 @@ def analyse_gap(
 
     usable = [sum(b - a for a, b in arm["free"]) for arm in arms]
     total = sum(usable) or 1.0
-    half_t = S.gap_corner_window * width / 2.0
+    half_t = CORNER_WINDOW * width / 2.0
     out_arms = []
     for k, (arm, u) in enumerate(zip(arms, usable), 1):
         pts, cum, length = arm["pts"], arm["cum"], arm["length"]
@@ -670,7 +678,7 @@ def analyse_gap(
             if e is None:
                 continue
             s_lo, s_hi = e
-            if s_hi - s_lo > S.gap_max_width_ratio * 2.0 * max(m.half_width(c), _EPS):
+            if s_hi - s_lo > MAX_WIDTH_RATIO * 2.0 * max(m.half_width(c), _EPS):
                 continue                                  # ray escaped through a notch
             p1, p2 = c + s_lo * nrm, c + s_hi * nrm
             p1_mm, p2_mm = px_to_mm(np.array([p1, p2]))
@@ -690,12 +698,12 @@ def analyse_gap(
                 tang.append(np.arctan2(t[1], t[0]))
         turn = float(np.degrees(np.ptp(np.unwrap(tang)))) if len(tang) > 1 else 0.0
         chord = _unit(pts[-1] - pts[0])
-        if arm["closed"] or turn > S.gap_curved_deg or chord is None:
+        if arm["closed"] or turn > 20.0 or chord is None:   # deg; total turning above = curved
             orientation = "curved"
         else:
             ang = _axis_angle(chord)
-            orientation = ("horizontal" if ang <= S.gap_axis_deg else
-                           "vertical" if ang >= 90.0 - S.gap_axis_deg else "diagonal")
+            orientation = ("horizontal" if ang <= AXIS_DEG else
+                           "vertical" if ang >= 90.0 - AXIS_DEG else "diagonal")
 
         # per-side stats: segments between the junctions the arm runs through
         through_ids = [jid[nid] for nid, _ in sorted(arm["through"], key=lambda x: x[1])]
