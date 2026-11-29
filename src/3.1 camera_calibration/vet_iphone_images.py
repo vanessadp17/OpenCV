@@ -91,7 +91,7 @@ def analyse(path: Path) -> dict:
         return info | {"reason": "board not found (whole board in frame? glare?)"}
     pts = corners.reshape(-1, 2)
 
-    edge_px = cv.estimateChessboardSharpness(gray, S.checker_board_dim, corners)[0][0]
+    edge_px = cv.estimateChessboardSharpness(gray, S.chessboard_dim, corners)[0][0]
     w, h = size
     area_frac = cv.contourArea(cv.convexHull(pts)) / (w * h)
 

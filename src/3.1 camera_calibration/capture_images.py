@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from settings import Settings as S
 from utils import check_dir
 
-Chess_Board_Dimensions = S.checker_board_dim
+Chess_Board_Dimensions = S.chessboard_dim
 
 # checks images dir is exist or not
 image_path = f"{S.images_path}/webcam"
@@ -28,7 +28,7 @@ print(f"{len(existing)} existing images, next is image{n}.png")
 criteria = S.termination_criteria
 
 
-def detect_checker_board(image, grayImage, criteria, boardDimension):
+def detect_chessboard(image, grayImage, criteria, boardDimension):
     ret, corners = cv.findChessboardCorners(grayImage, boardDimension)
     if ret == True:
         corners1 = cv.cornerSubPix(grayImage, corners, (3, 3), (-1, -1), criteria)
@@ -44,7 +44,7 @@ while True:
     copyFrame = frame.copy()
     gray = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
 
-    image, board_detected = detect_checker_board(
+    image, board_detected = detect_chessboard(
         frame, gray, criteria, Chess_Board_Dimensions
     )
     # print(ret)

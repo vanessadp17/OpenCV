@@ -81,7 +81,7 @@ W, H = S.calib_image_size
 # px limits are given at calib_ref_width image width, scale them to this camera
 px_scale = W / S.calib_ref_width
 rms_good, rms_ok = S.calib_rms_good * px_scale, S.calib_rms_ok * px_scale
-cols = S.checker_board_dim[0]
+cols = S.chessboard_dim[0]
 
 
 def calibrate(obj_pts, img_pts):

@@ -2,7 +2,7 @@
 
 Calibration assumes a perfect grid, so that error went straight into the RMS.
 
-Board: (checker_board_dim + 1) squares of Settings.checker_square_mm, e.g. 9 x 7
+Board: (chessboard_dim + 1) squares of Settings.checker_square_mm, e.g. 9 x 7
 squares of 25 mm -> 8 x 6 inner corners, centred on an A4 landscape page, with
 a white quiet zone around it and a 100 mm ruler on the right to check the print scale.
 
@@ -31,7 +31,7 @@ def pt(mm: float) -> str:
 def board_content() -> tuple[str, float]:
     """PDF drawing operators for the board + ruler + text; returns (content, page height pt)."""
     page_w, page_h = S.board_page_mm
-    inner_cols, inner_rows = S.checker_board_dim
+    inner_cols, inner_rows = S.chessboard_dim
     cols, rows = inner_cols + 1, inner_rows + 1
     sq = S.checker_square_mm
     board_w, board_h = cols * sq, rows * sq

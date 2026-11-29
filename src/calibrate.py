@@ -161,7 +161,7 @@ def calibration_for_image(path: str | Path | None, size) -> tuple[np.ndarray, np
 
 def board_object_points() -> np.ndarray:
     """3D board corners (z = 0) in mm: (0,0,0), (s,0,0), ... in detection order."""
-    cols, rows = S.checker_board_dim
+    cols, rows = S.chessboard_dim
     obj = np.zeros((cols * rows, 3), np.float32)
     obj[:, :2] = np.mgrid[0:cols, 0:rows].T.reshape(-1, 2)
     return obj * S.checker_square_mm
@@ -169,7 +169,7 @@ def board_object_points() -> np.ndarray:
 
 def _square_px(corners: np.ndarray) -> float:
     """Mean side of one board square in px (distance between neighbouring corners)."""
-    cols, rows = S.checker_board_dim
+    cols, rows = S.chessboard_dim
     grid = corners.reshape(rows, cols, 2)
     horiz = np.linalg.norm(np.diff(grid, axis=1), axis=2)
     vert = np.linalg.norm(np.diff(grid, axis=0), axis=2)
@@ -199,7 +199,7 @@ def find_board(gray: np.ndarray, method: str | None = S.calib_corner_method) -> 
       "subpix" -> cornerSubPix with a window scaled to the square size in px
       None     -> no refinement (rough corners scaled up, good enough for coverage)
     """
-    dim = S.checker_board_dim
+    dim = S.chessboard_dim
     scale = min(1.0, S.calib_detect_max_side / max(gray.shape))
     small = gray if scale == 1.0 else cv.resize(
         gray, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA

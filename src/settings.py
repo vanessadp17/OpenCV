@@ -46,7 +46,7 @@ class Settings:
     red = (0, 0, 255)           # red = rejected by the checks
     blue = (200, 100, 0)        # label text of a valid detection (BGR)
     # ------------------------------------------------------------ 3. camera_calibration
-    checker_board_dim = (8, 6)
+    chessboard_dim = (8, 6)
     checker_square_mm = 25
     termination_criteria = (cv.TERM_CRITERIA_EPS + cv.TERM_CRITERIA_MAX_ITER, 30, 0.001)
     calib_device = "iphone"
