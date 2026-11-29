@@ -1,6 +1,6 @@
 """Vet native iPhone Camera-app photos before calibration.
 
-The Camera app can't show a live checkerboard overlay, so the workflow is:
+The Camera app can't show a live chessboard overlay, so the workflow is:
   1. shoot ~10 photos in the Camera app, AirDrop them into images/iphone_inbox/
   2. run this script: every photo is checked and moved to
        images/iphone/            -> accepted, used by calibration_script.py

@@ -149,7 +149,7 @@ if S.calib_release_object:
     bend = np.abs(dev[:, 2])                         # board not flat (paper bulging / curling)
     for name, d, fix in [
         ("in-plane (print)", in_plane, "the print is not an exact grid: reprint with "
-                                       "3.2 chessboard_image/generate_checkerboard.py at 100 %"),
+                                       "3.2 chessboard_image/generate_chessboard.py at 100 %"),
         ("out-of-plane (bend)", bend, "the board is not flat: glue it onto something rigid"),
     ]:
         k = int(np.argmax(d))

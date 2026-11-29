@@ -1,4 +1,4 @@
-"""Generate an exact printable checkerboard PDF (vector, no rounding).
+"""Generate an exact printable chessboard PDF (vector, no rounding).
 
 Calibration assumes a perfect grid, so that error went straight into the RMS.
 

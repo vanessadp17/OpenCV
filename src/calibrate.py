@@ -156,7 +156,7 @@ def calibration_for_image(path: str | Path | None, size) -> tuple[np.ndarray, np
     K2, D2 = orient_calibration(K, D, o, sensor)
     return K2, D2, True
 
-# ------------------------------------------------------------ checkerboard detection
+# ------------------------------------------------------------ chessboard detection
 
 
 def board_object_points() -> np.ndarray:
@@ -191,7 +191,7 @@ def _canonical_order(corners: np.ndarray) -> np.ndarray:
 
 
 def find_board(gray: np.ndarray, method: str | None = S.calib_corner_method) -> np.ndarray | None:
-    """Inner checkerboard corners of a full-res gray image, (N, 1, 2) float32, or None.
+    """Inner chessboard corners of a full-res gray image, (N, 1, 2) float32, or None.
 
     Detection first runs on a downscaled copy (fast, also rejects images without a
     board). Then the corners are refined at full resolution:

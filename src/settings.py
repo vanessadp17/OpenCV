@@ -72,7 +72,7 @@ class Settings:
     lens_shift_samples = 50          # points per image edge when measuring distortion shift
     lens_shift_negligible_px = 0.5   # px at calib_ref_width; max undistortion shift below this -> lens correction not needed
 
-    # calibrate.find_board(): checkerboard detection + corner refinement
+    # calibrate.find_board(): chessboard detection + corner refinement
     calib_corner_method = "subpix"   # "subpix": cornerSubPix with a window scaled to the square size
                                      # "sb": findChessboardCornersSB on full res (own sub-pixel fit,
                                      # ~20x slower at 24 MP). On synthetic 24 MP tests subpix was
@@ -140,8 +140,8 @@ class Settings:
     vet_map_max_side = 1000          # px; longest side of the saved coverage map
     vet_map_path = ROOT / "outputs" / "calib_coverage_iphone.png"
     vet_map_alpha = 0.35             # opacity of the red fill on uncovered regions
-    # 3.2 chessboard_image/generate_checkerboard.py: exact printable target (A4 landscape)
-    board_pdf_path = ROOT / "src" / "3.2 chessboard_image" / "Checkerboard-A4-25mm-8x6.pdf"
+    # 3.2 chessboard_image/generate_chessboard.py: exact printable target (A4 landscape)
+    board_pdf_path = ROOT / "src" / "3.2 chessboard_image" / "Chessboard-A4-25mm-8x6.pdf"
     board_page_mm = (297.0, 210.0)   # A4 landscape (width, height)
     board_ruler_mm = 100.0           # scale-check bar, printed vertically right of the board
     board_ruler_tick_mm = 10.0       # tick spacing on that bar
