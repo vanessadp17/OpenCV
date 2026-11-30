@@ -94,7 +94,7 @@ class Settings:
     mode2_dir = gap_dir / "mode_2"
     model_dir = gap_dir / "mode_model"
     gap_category = "gap"           # COCO category name of gap polygons
-    gap_sections = 50              # cross-sections per annotation, shared by its arms (--n)
+    gap_sections = 50              # cross-sections per arm (--n)
     # summary band + labels, shared by measure_img.py and measure_manual.py
     gap_summary_scale = 1.4        # summary band font × draw_scale
     gap_font_shrink = 0.9          # summary font shrink step until it fits the width

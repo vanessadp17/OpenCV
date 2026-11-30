@@ -108,12 +108,14 @@ class GapResults(Source):
     def _rows(data: dict) -> tuple[list[str], list[list]]:
         """Summary table (header, rows) for a model-mode or manual-mode JSON."""
         if "annotations" in data:                       # measure_img.py (model mode)
-            head = ["annotation", "arm", "orientation", "length mm", "min mm", "mean mm", "max mm", "n"]
+            head = ["annotations", "arm", "orientation", "length mm", "min mm", "mean mm", "max mm", "n"]
             rows = []
             for ann in data["annotations"]:
+                # one record per gap network (older JSONs: one per annotation)
+                ids = ann.get("annotation_ids", [ann.get("annotation_id")])
                 for arm in ann.get("arms", []):
-                    g = arm.get("gap_mm", {})
-                    rows.append([ann.get("annotation_id"), arm.get("id"), arm.get("orientation"),
+                    g = arm.get("gap_mm") or {}
+                    rows.append(["+".join(map(str, ids)), arm.get("id"), arm.get("orientation"),
                                  arm.get("length_mm"), g.get("min"), g.get("mean"), g.get("max"), g.get("n")])
             return head, rows
         if "lines" in data:                             # measure_manual.py

@@ -30,6 +30,24 @@ def undistort(pts: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray) -> np
     return cv.undistortPoints(pts, cam_mat, dist_coef, P=cam_mat).reshape(-1, 2)
 
 
+def lens_ok(pts: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray,
+            hull: np.ndarray | None) -> np.ndarray:
+    """Per raw pixel point: can the lens model be trusted there? (bool array)
+
+    True when the point lies inside the calibrated region `hull` (corners the calibration
+    saw; None = unknown, not checked) AND undistorting then re-distorting it lands within
+    1 px of where it started (the model is extrapolated and unstable where it doesn't).
+    """
+    pts = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
+    ok = np.linalg.norm(redistort(undistort(pts, cam_mat, dist_coef), cam_mat, dist_coef)
+                        - pts, axis=1) <= 1.0          # px; round-trip tolerance
+    if hull is not None:
+        h32 = np.asarray(hull, np.float32).reshape(-1, 1, 2)
+        ok &= np.array([cv.pointPolygonTest(h32, (float(x), float(y)), False) >= 0
+                        for x, y in pts])
+    return ok
+
+
 def marker_homography(
     gray: np.ndarray, cam_mat: np.ndarray, dist_coef: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray] | None:

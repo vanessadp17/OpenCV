@@ -14,6 +14,16 @@ from viewer.sections.settings import Settings as S
 DETECT_FLAGS = cv.CALIB_CB_NORMALIZE_IMAGE | cv.CALIB_CB_EXHAUSTIVE
 SB_FLAGS = cv.CALIB_CB_NORMALIZE_IMAGE | cv.CALIB_CB_EXHAUSTIVE | cv.CALIB_CB_ACCURACY
 
+# Edge coverage (vet_iphone_images.py + calibration_script.py): the lens model is only
+# measured where chessboard corners were; at the image border it is extrapolated and can
+# be badly wrong. Each image edge is split into EDGE_SEGMENTS pieces; a piece is covered
+# when EDGE_MIN_PHOTOS photos put a corner within EDGE_BAND of that edge.
+EDGE_SEGMENTS = 5          # segments per image edge
+EDGE_BAND = 0.06           # band depth, fraction of the image side (a whole 8x6 board's
+                           # outer corners get ~1 square from the frame edge: ~150-250 px at 1 m)
+EDGE_MIN_PHOTOS = 1        # photos with a corner in a segment for it to count as covered
+EDGES = ("top", "bottom", "left", "right")
+
 
 # ------------------------------------------------------------ orientation
 # A phone stores every photo in the sensor frame (iPhone: 5712x4284) and only sets the
@@ -94,10 +104,16 @@ def image_orientation(path: str | Path | None, size) -> tuple[int, bool]:
     return (6 if rotated else 1), False
 
 
-def save_calibration(calib: tuple, frame: str = "sensor", exif_oriented: bool = False) -> None:
-    """Save K, D (+ board poses). frame="sensor": K, D are in the stored (unrotated) image frame."""
+def save_calibration(calib: tuple, frame: str = "sensor", exif_oriented: bool = False,
+                     hull: np.ndarray | None = None) -> None:
+    """Save K, D (+ board poses). frame="sensor": K, D are in the stored (unrotated) image frame.
+
+    hull: convex hull (N, 2) of every corner used, same frame: where the lens model was
+    measured. Measurements outside it are flagged (calibrated_region).
+    """
     mtx, dist, rvecs, tvecs = calib
     path = S.calib_dir / S.calib_data
+    extra = {} if hull is None else {"hull": np.asarray(hull, np.float64).reshape(-1, 2)}
     np.savez(
         path,
         camMatrix=mtx,
@@ -107,6 +123,7 @@ def save_calibration(calib: tuple, frame: str = "sensor", exif_oriented: bool = 
         sensorSize=np.array(S.calib_image_size),
         frame=np.array(frame),
         exifOriented=np.array(exif_oriented),
+        **extra,
     )
 
 
@@ -160,6 +177,60 @@ def calibration_for_image(path: str | Path | None, size) -> tuple[np.ndarray, np
               f"was turned the other way the principal point is off by up to {err:.0f} px")
     K2, D2 = orient_calibration(K, D, o, sensor)
     return K2, D2, True
+
+def calibrated_region(path: str | Path | None, size) -> np.ndarray | None:
+    """Convex hull (N, 2) of the calibration corners in this photo's upright frame.
+
+    None when the calibration file predates the hull (re-run calibration_script.py) or the
+    image is not from the calibrated camera mode.
+    """
+    size = tuple(int(v) for v in size)
+    with np.load(_calib_path()) as z:
+        if "hull" not in z.files or "sensorSize" not in z.files:
+            return None
+        hull, sensor = z["hull"], tuple(int(v) for v in z["sensorSize"])
+    o, _ = image_orientation(path, size)
+    if size != upright_size(o, sensor):
+        return None
+    return from_sensor(hull, o, sensor)
+
+
+# ------------------------------------------------------------ edge coverage
+def edge_coverage(all_pts: list[np.ndarray], size) -> dict[tuple[str, int], int]:
+    """Photos with a corner in each edge segment: {(edge, k): count}, k = 0..EDGE_SEGMENTS-1.
+
+    all_pts: one (N, 2) corner array per photo, in the frame of `size` (w, h) (the sensor
+    frame, where portrait and landscape shots meet). Top / bottom segments run left to
+    right, left / right segments top to bottom; a frame corner counts for both edges.
+    """
+    w, h = size
+    cov = {(e, k): 0 for e in EDGES for k in range(EDGE_SEGMENTS)}
+    for pts in all_pts:
+        x, y = np.asarray(pts, np.float64).reshape(-1, 2).T
+        seg_x = np.clip((x / w * EDGE_SEGMENTS).astype(int), 0, EDGE_SEGMENTS - 1)
+        seg_y = np.clip((y / h * EDGE_SEGMENTS).astype(int), 0, EDGE_SEGMENTS - 1)
+        hits = set()
+        for edge, near, seg in (("top", y < EDGE_BAND * h, seg_x),
+                                ("bottom", y > (1 - EDGE_BAND) * h, seg_x),
+                                ("left", x < EDGE_BAND * w, seg_y),
+                                ("right", x > (1 - EDGE_BAND) * w, seg_y)):
+            hits |= {(edge, int(k)) for k in seg[near]}
+        for key in hits:
+            cov[key] += 1
+    return cov
+
+
+def missing_edges(cov: dict[tuple[str, int], int]) -> list[str]:
+    """Edge segments with fewer than EDGE_MIN_PHOTOS photos, in words."""
+    out = []
+    for edge in EDGES:
+        ks = [k for k in range(EDGE_SEGMENTS) if cov[(edge, k)] < EDGE_MIN_PHOTOS]
+        if ks:
+            along = "from the left" if edge in ("top", "bottom") else "from the top"
+            out.append(f"{edge} edge: segment {', '.join(str(k + 1) for k in ks)} "
+                       f"of {EDGE_SEGMENTS} {along}")
+    return out
+
 
 # ------------------------------------------------------------ chessboard detection
 

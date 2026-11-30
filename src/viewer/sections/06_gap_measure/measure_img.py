@@ -3,12 +3,13 @@
 For every annotated image:
 1. calibrate on the ArUco marker: a homography maps image pixels to mm on the
    marker plane (plus lens correction when the image matches the calibration size)
-2. split each gap polygon (image px) into arms and junctions (gap_shape.analyse_gap):
-   straight, diagonal, curved, L, T, H, +, X shapes; arms continuing straight through a
-   junction are one arm; centre lines re-centred between the polygon edges
-3. per arm: sections = two points on the polygon edges, perpendicular to the arm on
-   the marker plane, outside the junction zones; the line between them mapped to mm
-   exactly like the manual two-point tool; end-to-end length; per-side stats
+2. group the image's gap polygons into networks (polygons that overlap or touch are one
+   network) and split each network into arms and junctions (gap_shape.analyse_gap):
+   straight, diagonal, curved, L, T, H, +, X shapes; arms continuing in the same
+   direction through a junction are one arm, even when offset
+3. per arm: sections = two points on the network's outer edges, perpendicular to the
+   edges on the marker plane, right up to every junction mouth; the line between them
+   mapped to mm exactly like the manual two-point tool; end-to-end length; per-side stats
 4. draw the overlay, centre lines, sections and junctions; the summary and one line
    per arm go in a header band, each arm line in its centre-line colour (no A1/A2 tag
    on the image); save the image + JSON to Settings.model_dir and return the widths in mm
@@ -28,9 +29,9 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[2]   # src/
 sys.path[:0] = [str(REPO_ROOT), str(HERE)]
-from viewer.sections.calibrate import calibration_for_image
+from viewer.sections.calibrate import calibrated_region, calibration_for_image
 from viewer.sections.settings import Settings as S
-from viewer.sections.geometry import draw_scale, marker_homography, plane_mm, redistort
+from viewer.sections.geometry import draw_scale, lens_ok, marker_homography, plane_mm
 from viewer.sections.gap_shape import analyse_gap
 
 COCO_PATH = S.coco_dir
@@ -43,6 +44,7 @@ TAG_SCALE = 0.5                       # junction type font × draw_scale
 SECTION_SCALE = 0.5                   # section mm label font × draw_scale
 NUDGE_TRIES = 3                       # label moves away from the gap before it is skipped
 JUNCTION_COLOR = (255, 0, 255)        # BGR; junction circles + type
+UNTRUSTED_COLOR = (150, 150, 150)     # BGR; sections outside the calibrated lens region
 
 
 # ------------------------------------------------------------------ drawing
@@ -105,7 +107,9 @@ def _arm_line(arm: dict) -> str:
         sides = " | per side: " + ", ".join(
             f"{sg['from']}->{sg['to']} {sg['gap_mm']['mean']:.1f}" if sg["gap_mm"]
             else f"{sg['from']}->{sg['to']} -" for sg in arm["segments"])
-    return f"A{arm['id']} {arm['orientation']}  L={arm['length_mm']:.0f} mm  {w}{sides}"
+    out = arm.get("outside_calibration", 0)
+    flag = f" | {out} outside calibration" if out else ""
+    return f"A{arm['id']} {arm['orientation']}  L={arm['length_mm']:.0f} mm  {w}{sides}{flag}"
 
 
 def _header(out: np.ndarray, lines: list[tuple[str, tuple]], scale: float,
@@ -132,7 +136,8 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
                   marker: np.ndarray) -> np.ndarray:
     """Overlay polygons, arm centre lines, sections (two points + line between), junctions.
 
-    gaps: one dict per polygon with "arms" / "junctions" in image px (see measure_image).
+    gaps: one dict per network with "shape" / "arms" / "junctions" in image px
+    (see measure_image).
     Arms are not tagged on the image: each header line "A1 ...", "A2 ..." has the colour
     of its centre line. The header band sits ABOVE the photo together with the summary,
     so image y in the saved file is shifted down by the band height (stored as
@@ -169,18 +174,26 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
                          JUNCTION_COLOR))
             j_types[j["type"]] += 1
 
-    # 2. ... then every section's line between its two points, points on top
+    # 2. ... then every section's line between its two points, points on top; sections
+    # outside the calibrated lens region in grey (not in any stats)
+    n_out = 0
     for arm in arms:
         secs = arm["sections"]
         for sec in secs:
-            cv.line(out, _ipt(sec["p1_px"]), _ipt(sec["p2_px"]), S.green, thickness, S.line)
+            bad = sec.get("outside_calibration", False)
+            cv.line(out, _ipt(sec["p1_px"]), _ipt(sec["p2_px"]),
+                    UNTRUSTED_COLOR if bad else S.green, thickness, S.line)
         for sec in secs:
             for p in (sec["p1_px"], sec["p2_px"]):
-                cv.circle(out, _ipt(p), 1 * thickness, S.red, -1, S.line)  # end-point radius
+                cv.circle(out, _ipt(p), 1 * thickness,
+                          UNTRUSTED_COLOR if sec.get("outside_calibration") else S.red,
+                          -1, S.line)  # end-point radius
         # section labels: this arm's min and max first, then the rest
         if secs:
             ws = [sec["gap_mm"] for sec in secs]
-            first = {int(np.argmin(ws)), int(np.argmax(ws))}
+            ok = [i for i, sec in enumerate(secs) if not sec.get("outside_calibration")]
+            first = ({min(ok, key=lambda i: ws[i]), max(ok, key=lambda i: ws[i])} if ok else set())
+            n_out += len(secs) - len(ok)
             for i, sec in enumerate(secs):
                 # label beyond the right (or lower, for a near-vertical section)
                 # end-point, pointing away from the gap: one side per arm
@@ -190,9 +203,9 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
                 d = p - q
                 n = np.linalg.norm(d)
                 lab = (f"{sec['gap_mm']:.1f}", p, d / n if n else (1, 0), off,
-                       SECTION_SCALE * scale, S.blue)
+                       SECTION_SCALE * scale, S.blue if i in ok else UNTRUSTED_COLOR)
                 (extremes if i in first else others).append(lab)
-            widths += ws
+            widths += [ws[i] for i in ok]
 
     _place_labels(out, tags + extremes + others, text_px, gap_mask)
 
@@ -200,18 +213,66 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
         return out
     g = np.array(widths)
     j_txt = ", ".join(f"{t}x{n}" for t, n in sorted(j_types.items())) or "none"
-    lines = [(f"{len(arms)} arms | junctions: {j_txt} | width min {g.min():.1f} / "
-              f"mean {g.mean():.1f} / max {g.max():.1f} mm (n={len(g)})", S.red)]
+    shapes = ", ".join(gap["shape"] for gap in gaps)
+    lead = "" if shapes in (j_txt, "line") else f"{shapes} | "   # shape only when it adds info
+    tail = f" | {n_out} outside calibration (grey)" if n_out else ""
+    lines = [(f"{lead}{len(arms)} arms | junctions: {j_txt} | width min {g.min():.1f} / "
+              f"mean {g.mean():.1f} / max {g.max():.1f} mm (n={len(g)}){tail}", S.red)]
     lines += [(_arm_line(arm), color) for arm, color in zip(arms, colors)]
     return _header(out, lines, scale, thickness)
+
+
+# ------------------------------------------------------------------ networks
+def _touching(a: np.ndarray, b: np.ndarray, tol: float) -> bool:
+    """True if polygons a and b overlap or come within tol px of each other."""
+    lo = np.maximum(a.min(axis=0), b.min(axis=0)) - tol
+    hi = np.minimum(a.max(axis=0), b.max(axis=0)) + tol
+    if np.any(lo > hi):                                   # bounding boxes apart
+        return False
+    for p, q in ((a, b), (b, a)):                         # a vertex inside / near the other
+        q32 = q.astype(np.float32).reshape(-1, 1, 2)
+        if any(cv.pointPolygonTest(q32, (float(x), float(y)), True) >= -tol for x, y in p):
+            return True
+    # edges crossing without a vertex inside (e.g. two strips crossing as a +)
+    a0, a1 = a, np.roll(a, -1, axis=0)
+    b0, b1 = b, np.roll(b, -1, axis=0)
+
+    def cross(o, p, q):                                   # z of (p - o) x (q - o), broadcast
+        return ((p[..., 0] - o[..., 0]) * (q[..., 1] - o[..., 1])
+                - (p[..., 1] - o[..., 1]) * (q[..., 0] - o[..., 0]))
+
+    A0, A1 = a0[:, None], a1[:, None]
+    B0, B1 = b0[None], b1[None]
+    return bool(np.any((cross(A0, A1, B0) * cross(A0, A1, B1) < 0)
+                       & (cross(B0, B1, A0) * cross(B0, B1, A1) < 0)))
+
+
+def _networks(polys: list[np.ndarray]) -> list[list[int]]:
+    """Group polygon indices into networks of overlapping / touching polygons."""
+    parent = list(range(len(polys)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(len(polys)):
+        for j in range(i + 1, len(polys)):
+            if _touching(polys[i], polys[j], 2.0):         # px; touching tolerance
+                parent[root(j)] = root(i)
+    groups = defaultdict(list)
+    for i in range(len(polys)):
+        groups[root(i)].append(i)
+    return sorted(groups.values())
 
 
 # ------------------------------------------------------------------ main step
 def measure_image(
     image_path: Path, annotations: list[dict], n: int = S.gap_sections,
     out_dir: Path = OUTPUT_DIR, show: bool = False,
-) -> dict[int, list[float]] | None:
-    """Measure every gap annotation of one image. Returns {annotation_id: [gap_mm, ...]}."""
+) -> dict[str, list[float]] | None:
+    """Measure every gap network of one image. Returns {"<ann id>+<ann id>": [gap_mm, ...]}."""
     frame = cv.imread(str(image_path), cv.IMREAD_COLOR)
     if frame is None:
         print(f"{image_path.name}: could not read, skipped")
@@ -232,60 +293,82 @@ def measure_image(
         print(f"{image_path.name}: no valid ArUco marker, cannot calibrate")
         return None
     H, marker = calib
-    H_inv = np.linalg.inv(H)
 
     def px_to_mm(pts):
         return plane_mm(pts, cam_mat, dist_coef, H)
 
-    def mm_to_px(pts):
-        und = cv.perspectiveTransform(np.float64(pts).reshape(-1, 1, 2), H_inv).reshape(-1, 2)
-        return redistort(und, cam_mat, dist_coef) if lens_correction else und
+    # where the lens model was measured (no lens correction = nothing to distrust)
+    hull = calibrated_region(image_path, img_size) if lens_correction else None
+    if lens_correction and hull is None:
+        print(f"{image_path.name}: calibration has no calibrated-region hull (re-run "
+              "calibration_script.py); only the lens round-trip is checked")
+
+    def trusted(pts):
+        if not lens_correction:
+            return np.ones(len(pts), bool)
+        return lens_ok(pts, cam_mat, dist_coef, hull)
 
     def r2(v):
         return [round(float(x), S.out_decimals) for x in v]
 
-    results, polygons_px, gaps_px, record = {}, [], [], []
+    polygons_px, owner = [], []                      # every polygon + its annotation id
     for ann in annotations:
         if ann.get("iscrowd") or not isinstance(ann["segmentation"], list):
             print(f"{image_path.name}: annotation {ann['id']} is RLE, skipped")
             continue
         for poly in ann["segmentation"]:          # a COCO annotation may have several parts
-            poly_px = np.float64(poly).reshape(-1, 2)
-            gap = analyse_gap(poly_px, n, px_to_mm, mm_to_px)
+            polygons_px.append(np.float64(poly).reshape(-1, 2))
+            owner.append(ann["id"])
 
-            junctions = [{"id": j["id"], "type": j["type"], "degree": j["degree"],
-                          "centre_px": r2(j["centre_px"]), "centre_mm": r2(j["centre_mm"]),
-                          "radius_mm": round(j["radius_mm"], S.out_decimals),
-                          "radius_px": float(j["radius_px"])}
-                         for j in gap["junctions"]]
-            arms = []
-            for arm in gap["arms"]:
-                secs = [{"p1_px": r2(sc["p1_px"]), "p2_px": r2(sc["p2_px"]),
-                         "p1_mm": r2(sc["p1_mm"]), "p2_mm": r2(sc["p2_mm"]),
-                         "gap_mm": round(sc["gap_mm"], S.out_decimals),
-                         "segment": sc["segment"]} for sc in arm["sections"]]
-                arms.append({**{k: arm[k] for k in ("id", "orientation", "closed", "length_mm",
-                                                    "ends", "through", "gap_mm", "segments",
-                                                    "polyline_px")},
-                             "sections": secs})
-            polygons_px.append(poly_px)
-            gaps_px.append({"arms": arms, "junctions": junctions})
+    results, gaps_px, record = {}, [], []
+    next_arm, next_junction = 1, 1                # ids unique over the whole image
+    # networks top to bottom, so ids run down the image
+    for group in sorted(_networks(polygons_px),
+                        key=lambda g: min(polygons_px[i][:, 1].min() for i in g)):
+        ann_ids = sorted({owner[i] for i in group})
+        gap = analyse_gap([polygons_px[i] for i in group], n, px_to_mm,
+                          first_arm=next_arm, first_junction=next_junction, trusted=trusted)
+        next_arm += len(gap["arms"])
+        next_junction += len(gap["junctions"])
 
-            widths = [s["gap_mm"] for a in arms for s in a["sections"]]
-            results.setdefault(ann["id"], []).extend(widths)
-            record.append({
-                "annotation_id": ann["id"],
-                "width_ref_mm": round(gap["width_mm"], S.out_decimals),
-                "junctions": [{k: v for k, v in j.items() if k != "radius_px"} for j in junctions],
-                "arms": [{k: v for k, v in a.items() if k != "polyline_px"} for a in arms],
-                "gap_mm": ({"min": min(widths), "mean": round(float(np.mean(widths)), S.out_decimals),
-                            "max": max(widths), "n": len(widths)} if widths else None),
-            })
+        junctions = [{"id": j["id"], "type": j["type"], "degree": j["degree"],
+                      "arms": j["arms"], "centre_px": r2(j["centre_px"]),
+                      "centre_mm": r2(j["centre_mm"]), "radius_px": float(j["radius_px"])}
+                     for j in gap["junctions"]]
+        arms = []
+        for arm in gap["arms"]:
+            secs = [{"p1_px": r2(sc["p1_px"]), "p2_px": r2(sc["p2_px"]),
+                     "p1_mm": r2(sc["p1_mm"]), "p2_mm": r2(sc["p2_mm"]),
+                     "gap_mm": round(sc["gap_mm"], S.out_decimals),
+                     "s_mm": round(sc["s_mm"], S.out_decimals),
+                     "outside_calibration": sc["outside_calibration"],
+                     "segment": sc["segment"]} for sc in arm["sections"]]
+            arms.append({**{k: arm[k] for k in ("id", "orientation", "closed", "length_mm",
+                                                "ends", "through", "gap_mm", "segments",
+                                                "outside_calibration", "polyline_px")},
+                         "sections": secs})
+        gaps_px.append({"shape": gap["shape"], "arms": arms, "junctions": junctions})
 
-            jt = ", ".join(f"#{j['id']} {j['type']}" for j in junctions) or "none"
-            print(f"{image_path.name}: annotation {ann['id']}: {len(arms)} arms, junctions: {jt}")
-            for a in arms:
-                print(f"   {_arm_line(a)}")
+        widths = [s["gap_mm"] for a in arms for s in a["sections"] if not s["outside_calibration"]]
+        results["+".join(map(str, ann_ids))] = widths
+        record.append({
+            "annotation_ids": ann_ids,
+            "shape": gap["shape"],
+            "width_ref_mm": round(gap["width_mm"], S.out_decimals),
+            "junctions": [{k: v for k, v in j.items() if k != "radius_px"} for j in junctions],
+            "arms": [{k: v for k, v in a.items() if k != "polyline_px"} for a in arms],
+            "gap_mm": ({"min": min(widths), "mean": round(float(np.mean(widths)), S.out_decimals),
+                        "max": max(widths), "n": len(widths)} if widths else None),
+        })
+
+        jt = ", ".join(f"#{j['id']} {j['type']}" for j in junctions) or "none"
+        print(f"{image_path.name}: annotations {'+'.join(map(str, ann_ids))}: {gap['shape']}, "
+              f"{len(arms)} arms, junctions: {jt}")
+        for a in arms:
+            print(f"   {_arm_line(a)}")
+            if a["outside_calibration"]:
+                print(f"   warning: A{a['id']}: {a['outside_calibration']} sections outside the "
+                      "calibrated lens region, left out of the stats (recalibrate with edge shots)")
 
     annotated = annotate_gaps(frame, polygons_px, gaps_px, marker)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -311,8 +394,8 @@ def measure_image(
 
 def measure_coco(
     coco_path: Path = COCO_PATH, n: int = S.gap_sections, show: bool = False
-) -> dict[str, dict[int, list[float]]]:
-    """Measure every gap annotation in a COCO file. Returns {image_name: {ann_id: [mm]}}."""
+) -> dict[str, dict[str, list[float]]]:
+    """Measure every gap network in a COCO file. Returns {image_name: {ann_ids: [mm]}}."""
     coco = json.loads(Path(coco_path).read_text())
     gap_ids = {c["id"] for c in coco["categories"] if c["name"] == S.gap_category}
     by_image = defaultdict(list)

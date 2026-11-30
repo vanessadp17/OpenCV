@@ -7,9 +7,10 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
-from viewer.sections.calibrate import (board_object_points, find_board, image_orientation, load_calibration,
-                       save_calibration, to_sensor, upright_size)
-from viewer.sections.geometry import undistort
+from viewer.sections.calibrate import (EDGE_SEGMENTS, EDGES, board_object_points, edge_coverage, find_board,
+                                       image_orientation, load_calibration, missing_edges, save_calibration,
+                                       to_sensor, upright_size)
+from viewer.sections.geometry import redistort, undistort
 from viewer.sections.settings import Settings as S
 from viewer.sections.utils import check_dir
 
@@ -19,7 +20,6 @@ from viewer.sections.utils import check_dir
 REF_WIDTH = 1920
 MIN_IMAGES = 10            # outlier pruning never drops below this many images
 BOARD_WARN_MM = 0.3        # board correction above this = poor print, reprint the board
-EDGE_FRAC = 0.10           # warn if no corner gets within this fraction of the image edge
 
 calib_data_path  = S.calib_dir
 check_dir(calib_data_path)
@@ -188,18 +188,33 @@ border = np.concatenate([
 ]).astype(np.float32)
 border_shift = np.linalg.norm(undistort(border, mtx, dist) - border, axis=1).max()
 
-edge_x, edge_y = EDGE_FRAC * W, EDGE_FRAC * H
-missing = [side for side, reached in [
-    ("left", all_corners[:, 0].min() < edge_x), ("right", all_corners[:, 0].max() > W - edge_x),
-    ("top", all_corners[:, 1].min() < edge_y), ("bottom", all_corners[:, 1].max() > H - edge_y),
-] if not reached]
+cov = edge_coverage([img_points_2D[i].reshape(-1, 2) for i in keep], (W, H))
+missing = missing_edges(cov)
+n_covered = sum(n > 0 for n in cov.values())
 
 print(f"\nMax lens-correction shift where the corners are: {data_shift:.2f} px")
 print(f"Max lens-correction shift on the image border:   {border_shift:.2f} px"
       f"{'  (extrapolated, no corners there)' if missing else ''}")
+print(f"Edge segments with corners: {n_covered} / {len(EDGES) * EDGE_SEGMENTS}")
 if missing:
-    print(f"  no corner within {EDGE_FRAC:.0%} of the {', '.join(missing)} edge: distortion "
-          "is not constrained there. Shoot close shots with the board in the image corners")
+    for m in missing:
+        print(f"  missing: {m}")
+    print("  the distortion model is extrapolated there: measurements near those edges are "
+          "flagged; shoot more with vet_iphone_images.py")
+
+# Model stability over the whole frame: undistort then re-distort every point of a grid.
+# Where the model is extrapolated (no corners) high-order terms can fold the image and the
+# round trip no longer comes back; measurements there would be wrong
+gx, gy = np.meshgrid(np.linspace(0, W - 1, 50), np.linspace(0, H - 1, 50))   # 50x50 grid
+grid = np.stack([gx.ravel(), gy.ravel()], 1)
+trip = np.linalg.norm(redistort(undistort(grid, mtx, dist), mtx, dist) - grid, axis=1)
+worst_pt = grid[int(np.argmax(trip))]
+print(f"Undistort -> redistort round trip over the full frame: max {at_ref(trip.max())} "
+      f"at ({worst_pt[0]:.0f}, {worst_pt[1]:.0f})")
+if trip.max() > 0.5 * px_scale:      # px at REF_WIDTH
+    bad = trip > 0.5 * px_scale
+    print(f"  > {0.5 * px_scale:.2f} px on {bad.mean():.0%} of the frame: the lens model is unstable "
+          "there (usually the uncovered edges above)")
 # max undistortion shift below 0.5 px (at REF_WIDTH) -> lens correction not needed
 if max(data_shift, border_shift) < 0.5 * px_scale:
     print("Lens distortion is negligible at this resolution, correction barely matters")
@@ -298,7 +313,9 @@ else:
     print("Calibration quality: poor, remove the flagged images and run again")
 
 print("dumping the data into one files using numpy ")
-save_calibration((mtx, dist, rvecs, tvecs), exif_oriented=any_exif)
+# region where the model was measured: hull of every corner used (sensor frame)
+hull = cv.convexHull(all_corners.reshape(-1, 1, 2)).reshape(-1, 2)
+save_calibration((mtx, dist, rvecs, tvecs), exif_oriented=any_exif, hull=hull)
 
 print("-------------------------------------------")
 

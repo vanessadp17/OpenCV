@@ -20,8 +20,12 @@ Shooting checklist:
   - whole board in frame, sharp (tap the board to focus, hold still)
   - keep the board roughly upright in the photo (tilt it, but don't turn it more than
     ~45 deg in the image plane), so the corners get the same numbering in every photo
-  - board in every corner / edge of the frame, some shots filling most of the frame,
-    some tilted 30-45 deg left / right / up / down
+  - EDGES: the lens model is only known where corners were. Each image edge is split into
+    5 segments (calibrate.EDGE_SEGMENTS) and every segment needs a photo with a corner
+    close to that edge. Stand ~0.8-1.2 m away so the board is small, keep the WHOLE board
+    in frame, and slide it along each edge in 5 steps (top, bottom, left, right; the frame
+    corners count for both edges). Portrait and landscape shots both count
+  - some shots filling most of the frame, some tilted 30-45 deg left / right / up / down
 """
 import shutil
 import subprocess
@@ -32,21 +36,17 @@ import cv2 as cv
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from viewer.sections.calibrate import board_object_points, find_board, image_orientation, to_sensor, upright_size
+from viewer.sections.calibrate import (EDGE_BAND, EDGE_MIN_PHOTOS, EDGE_SEGMENTS, EDGES, board_object_points,
+                                       edge_coverage, find_board, image_orientation, missing_edges,
+                                       to_sensor, upright_size)
 from viewer.sections.exif import read_exif
 from viewer.sections.settings import Settings as S
 from viewer.sections.utils import check_dir
 
 SENSOR_SIZE = tuple(S.image_sizes["iphone"])  # (width, height) as stored; coverage is counted here
-GRID_COLS, GRID_ROWS = (3, 3)                 # image regions (cols, rows) that must all contain corners
-REGION_NAMES = {                              # names for a 3x3 grid, fallback "cell (c, r)"
-    (0, 0): "top-left", (1, 0): "top", (2, 0): "top-right",
-    (0, 1): "left", (1, 1): "centre", (2, 1): "right",
-    (0, 2): "bottom-left", (1, 2): "bottom", (2, 2): "bottom-right",
-}
+GRID_COLS, GRID_ROWS = (3, 3)                 # image regions (cols, rows): corner counts on the map
 TILT_DEG = 25.0             # deg; board tilted more than this counts as a "tilted" shot
 CLOSE_BOARD_FRAC = 0.35     # board hull area / image area above this = "close" shot
-MIN_CELL_CORNERS = 20       # corners (over all images) needed for a region to be covered
 MIN_IMAGES = 30             # accepted images wanted
 MIN_TILTED = 10             # tilted shots wanted
 MIN_CLOSE = 3               # close shots wanted
@@ -129,8 +129,18 @@ def coverage(all_pts: list[np.ndarray]) -> np.ndarray:
     return counts
 
 
-def save_map(all_pts: list[np.ndarray], counts: np.ndarray) -> None:
-    """Coverage picture (sensor frame = landscape): corners of every accepted photo, uncovered regions in red."""
+def _segment_rect(edge: str, k: int, mw: int, mh: int) -> tuple[int, int, int, int]:
+    """Map rectangle (x0, y0, x1, y1) of edge segment k on a mw x mh map."""
+    bw, bh = int(EDGE_BAND * mw), int(EDGE_BAND * mh)
+    sx0, sx1 = int(k * mw / EDGE_SEGMENTS), int((k + 1) * mw / EDGE_SEGMENTS)
+    sy0, sy1 = int(k * mh / EDGE_SEGMENTS), int((k + 1) * mh / EDGE_SEGMENTS)
+    return {"top": (sx0, 0, sx1, bh), "bottom": (sx0, mh - bh, sx1, mh),
+            "left": (0, sy0, bw, sy1), "right": (mw - bw, sy0, mw, sy1)}[edge]
+
+
+def save_map(all_pts: list[np.ndarray], counts: np.ndarray, cov: dict) -> None:
+    """Coverage picture (sensor frame = landscape): corners of every accepted photo; edge
+    segments green when covered, red when empty, with their photo count."""
     w, h = SENSOR_SIZE
     k = 1000 / max(w, h)                      # px; longest side of the saved coverage map
     mw, mh = int(w * k), int(h * k)
@@ -140,10 +150,16 @@ def save_map(all_pts: list[np.ndarray], counts: np.ndarray) -> None:
         for c in range(GRID_COLS):
             x0, y0 = int(c * mw / GRID_COLS), int(r * mh / GRID_ROWS)
             x1, y1 = int((c + 1) * mw / GRID_COLS), int((r + 1) * mh / GRID_ROWS)
-            if counts[r, c] < MIN_CELL_CORNERS:
-                cv.rectangle(overlay, (x0, y0), (x1, y1), S.red, -1)
             cv.rectangle(canvas, (x0, y0), (x1, y1), (160, 160, 160), 1)
+    for (edge, seg), n in cov.items():
+        x0, y0, x1, y1 = _segment_rect(edge, seg, mw, mh)
+        cv.rectangle(overlay, (x0, y0), (x1, y1), S.green if n >= EDGE_MIN_PHOTOS else S.red, -1)
     canvas = cv.addWeighted(overlay, MAP_ALPHA, canvas, 1 - MAP_ALPHA, 0)
+    for (edge, seg), n in cov.items():
+        x0, y0, x1, y1 = _segment_rect(edge, seg, mw, mh)
+        cv.rectangle(canvas, (x0, y0), (x1, y1), (120, 120, 120), 1)
+        cv.putText(canvas, str(n), ((x0 + x1) // 2 - 5, (y0 + y1) // 2 + 6), S.font, 1.2,
+                   (0, 0, 0), 1, S.line)
     for i, pts in enumerate(all_pts):
         color = S.gap_arm_colors[i % len(S.gap_arm_colors)]
         hull = cv.convexHull((pts * k).astype(np.int32))
@@ -152,7 +168,8 @@ def save_map(all_pts: list[np.ndarray], counts: np.ndarray) -> None:
             cv.circle(canvas, (int(x), int(y)), 2, color, -1, S.line)
     for r in range(GRID_ROWS):
         for c in range(GRID_COLS):
-            org = (int(c * mw / GRID_COLS) + 6, int(r * mh / GRID_ROWS) + 22)
+            org = (int(c * mw / GRID_COLS) + 6 + int(EDGE_BAND * mw),   # inside the edge band
+                   int(r * mh / GRID_ROWS) + 22 + int(EDGE_BAND * mh))
             cv.putText(canvas, str(counts[r, c]), org, S.font, 1.4, (0, 0, 0), 2, S.line)
     check_dir(S.vet_map_path.parent)
     cv.imwrite(str(S.vet_map_path), canvas)
@@ -213,27 +230,30 @@ def main() -> None:
     # ---- what is still missing
     all_pts = [a["pts"] for a in accepted]
     counts = coverage(all_pts)
-    save_map(all_pts, counts)
+    cov = edge_coverage(all_pts, SENSOR_SIZE)
+    save_map(all_pts, counts, cov)
     n_tilted = sum(a["tilt"] >= TILT_DEG for a in accepted)
     n_close = sum(a["area_frac"] >= CLOSE_BOARD_FRAC for a in accepted)
     n_portrait = sum(a["orientation"] in (6, 8) for a in accepted)
     n_landscape = len(accepted) - n_portrait
-    empty = [REGION_NAMES.get((c, r), f"cell ({c}, {r})")
-             for r in range(GRID_ROWS) for c in range(GRID_COLS)
-             if counts[r, c] < MIN_CELL_CORNERS]
+    empty = missing_edges(cov)
+    n_covered = sum(n >= EDGE_MIN_PHOTOS for n in cov.values())
 
     print(f"\nAccepted total : {len(accepted)} / {MIN_IMAGES}")
     print(f"Tilted (>{TILT_DEG:.0f} deg): {n_tilted} / {MIN_TILTED}")
     print(f"Close (board >{CLOSE_BOARD_FRAC:.0%}): {n_close} / {MIN_CLOSE}")
     print(f"Portrait / landscape: {n_portrait} / {n_landscape} "
           f"(want {MIN_PER_ORIENTATION} of each)")
-    print(f"Regions without corners (sensor frame, phone held landscape): "
-          f"{', '.join(empty) if empty else 'none'}")
+    print(f"Edge segments covered: {n_covered} / {len(EDGES) * EDGE_SEGMENTS} "
+          f"(sensor frame = phone held landscape, home button / USB on the right)")
+    for e in empty:
+        print(f"  missing: {e}")
     print(f"Coverage map: {S.vet_map_path}")
 
     todo = []
     if empty:
-        todo.append(f"put the board in the {', '.join(empty)} of the frame")
+        todo.append("board close to the empty edge segments above (whole board in frame, "
+                    "~1 m away, corners as near the edge as possible)")
     if n_tilted < MIN_TILTED:
         todo.append(f"{MIN_TILTED - n_tilted} more shots with the board tilted 30-45 deg")
     if n_close < MIN_CLOSE:

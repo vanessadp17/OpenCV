@@ -7,8 +7,8 @@ import cv2 as cv
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from viewer.sections.calibrate import calibration_for_image
-from viewer.sections.geometry import draw_scale, marker_homography, plane_mm
+from viewer.sections.calibrate import calibrated_region, calibration_for_image
+from viewer.sections.geometry import draw_scale, lens_ok, marker_homography, plane_mm
 from viewer.sections.settings import Settings as S
 
 WINDOW = "mode_2: pick point pairs"
@@ -317,8 +317,14 @@ def mode_2(
         return None
 
     gaps_mm = to_mm(pairs)
-    for k, gap in enumerate(gaps_mm, 1):
-        print(f"{image_path.name}: line #{k} gap {gap:.1f} mm")
+    # lines with an end-point where the lens model is extrapolated (outside the calibrated
+    # region, or the undistortion doesn't round-trip): the mm value can be badly wrong
+    hull = calibrated_region(image_path, img_size) if lens_correction else None
+    outside = [bool(lens_correction and not lens_ok(np.float64(pair), cam_mat, dist_coef, hull).all())
+               for pair in pairs]
+    for k, (gap, bad) in enumerate(zip(gaps_mm, outside), 1):
+        print(f"{image_path.name}: line #{k} gap {gap:.1f} mm"
+              + ("  WARNING: outside the calibrated lens region, may be wrong" if bad else ""))
     g = np.array(gaps_mm)
     summary = {"min": round(float(g.min()), S.out_decimals), "mean": round(float(g.mean()), S.out_decimals),
                "max": round(float(g.max()), S.out_decimals)}
@@ -339,8 +345,8 @@ def mode_2(
         # this many pixels to y (white summary band on top, only with > 1 line)
         "summary_band_px": annotated.shape[0] - frame.shape[0],
         "lines": [{"id": k, "p1_px": list(map(float, p1)), "p2_px": list(map(float, p2)),
-                   "gap_mm": round(gap, S.out_decimals)}
-                  for k, ((p1, p2), gap) in enumerate(zip(pairs, gaps_mm), 1)],
+                   "gap_mm": round(gap, S.out_decimals), "outside_calibration": bad}
+                  for k, ((p1, p2), gap, bad) in enumerate(zip(pairs, gaps_mm, outside), 1)],
         "gap_mm": summary,
     }, indent=2))
 
