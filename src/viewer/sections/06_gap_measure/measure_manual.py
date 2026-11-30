@@ -24,7 +24,7 @@ KEYS_CANCEL = (ord("q"), 27)
 KEYS_UNDO = (ord("u"), 8, 127)
 
 # saved annotation
-LABEL_OFFSET = 12   # × line thickness; label distance above / below the line
+LABEL_OFFSET = 4    # × line thickness; label distance beside the line end
 
 Point = tuple[float, float]
 Pair = tuple[Point, Point]
@@ -196,14 +196,15 @@ def annotate_gaps(
 ) -> np.ndarray:
     """Draw every line (two points + joining line) with its "#k x.x mm" label.
 
-    Labels go centred above the line (else below), moving further away when they
-    would overlap a label already drawn. With more than one line, a min/mean/max
+    Labels go beside the line, past its right end (left end if no room), so they do
+    not cover the gap; they move up / down when they would overlap a label already drawn. With more than one line, a min/mean/max
     summary is added in a white band ABOVE the photo (image y shifts by its height).
     """
     out = frame.copy()
     scale, thickness = draw_scale(out)
     h, w = out.shape[:2]
-    font_scale = 1.5 * scale  # "#k x.x mm" label font × draw_scale
+    font_scale = 0.8 * scale  # "#k x.x mm" label font × draw_scale
+    text_px = max(thickness // 2, 1)  # thinner strokes for the small label
     pad = S.gap_label_pad_px
 
     if marker is not None:
@@ -217,15 +218,18 @@ def annotate_gaps(
     placed: list[tuple[int, int, int, int]] = []
     for k, ((p1, p2), gap) in enumerate(zip(int_pairs, gaps_mm)):
         label = f"#{k + 1} {gap:.1f} mm"
-        (tw, th), base = cv.getTextSize(label, S.font, font_scale, thickness)
-        x = int(np.clip((p1[0] + p2[0]) // 2 - tw // 2, pad, w - tw - pad))
-        above = min(p1[1], p2[1]) - LABEL_OFFSET * thickness - base
-        below = max(p1[1], p2[1]) + LABEL_OFFSET * thickness + th
-        step = th + base + 10  # 10 px extra between stacked label positions
-        # try above, below, then further out on both sides until a free spot is found
-        candidates = [above, below]
+        (tw, th), base = cv.getTextSize(label, S.font, font_scale, text_px)
+        left, right = sorted((p1, p2))
+        x = right[0] + LABEL_OFFSET * thickness + pad
+        if x + tw + pad > w:                       # no room on the right: go left
+            x = left[0] - LABEL_OFFSET * thickness - pad - tw
+        x = int(np.clip(x, pad, w - tw - pad))
+        beside = (p1[1] + p2[1]) // 2 + (th - base) // 2   # centred on the line
+        step = th + base + 2 * pad + 2  # 2 px extra between stacked label positions
+        # try beside the line, then further up / down until a free spot is found
+        candidates = [beside]
         for i in range(1, 15):  # 15 positions tried per side before giving up
-            candidates += [above - i * step, below + i * step]
+            candidates += [beside - i * step, beside + i * step]
         valid = [y for y in candidates if th + pad <= y <= h - base - pad]
 
         def box(y):
@@ -236,13 +240,12 @@ def annotate_gaps(
                            for q in placed)
 
         y = next((y for y in valid if free(box(y))),
-                 valid[0] if valid else int(np.clip(above, th + pad, h - base - pad)))
+                 valid[0] if valid else int(np.clip(beside, th + pad, h - base - pad)))
         b = box(y)
         placed.append(b)
         # white box behind the text so it is readable on any background
         cv.rectangle(out, b[:2], b[2:], S.gap_label_bg, -1)
-        cv.putText(out, label, (x, y), S.font, font_scale, S.blue,
-                   thickness, S.line)
+        cv.putText(out, label, (x, y), S.font, font_scale, S.blue, text_px, S.line)
 
     if len(gaps_mm) > 1:
         g = np.array(gaps_mm)

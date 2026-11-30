@@ -9,9 +9,9 @@ For every annotated image:
 3. per arm: sections = two points on the polygon edges, perpendicular to the arm on
    the marker plane, outside the junction zones; the line between them mapped to mm
    exactly like the manual two-point tool; end-to-end length; per-side stats
-4. draw the overlay, centre lines, sections, junctions and short A1/A2 tags; the summary
-   and one line per arm go in a header band; save the image + JSON to
-   Settings.model_dir and return the widths in mm
+4. draw the overlay, centre lines, sections and junctions; the summary and one line
+   per arm go in a header band, each arm line in its centre-line colour (no A1/A2 tag
+   on the image); save the image + JSON to Settings.model_dir and return the widths in mm
 
 The gap must lie on (roughly) the same plane as the marker.
 
@@ -39,31 +39,52 @@ OUTPUT_DIR = S.model_dir
 SHOW = "--show" in sys.argv           # preview each result: any key = next, q = quit
 
 OVERLAY_ALPHA = 0.3                   # polygon overlay opacity
-TAG_SCALE = 1.2                       # arm tag / junction type font × draw_scale
+TAG_SCALE = 0.5                       # junction type font × draw_scale
+SECTION_SCALE = 0.5                   # section mm label font × draw_scale
+NUDGE_TRIES = 3                       # label moves away from the gap before it is skipped
 JUNCTION_COLOR = (255, 0, 255)        # BGR; junction circles + type
 
 
 # ------------------------------------------------------------------ drawing
-def _label_box(img_shape: tuple, text: str, org: tuple[int, int], scale: float,
-               thickness: int) -> tuple[int, int, tuple[int, int, int, int]]:
-    """Where a label lands: text origin (x, y) and its white box, clamped inside the image."""
+def _label_box(img_shape: tuple, text: str, anchor: np.ndarray, direction: np.ndarray,
+               dist: float, scale: float, thickness: int
+               ) -> tuple[int, int, tuple[int, int, int, int]]:
+    """Where a label lands: text origin (x, y) and its white box, clamped inside the image.
+
+    The box sits `dist` px from `anchor` along unit `direction`, on the far side of the
+    anchor, so it never reaches back over the point it labels.
+    """
     pad = S.gap_label_pad_px
     (tw, th), base = cv.getTextSize(text, S.font, scale, thickness)
-    x = int(np.clip(org[0], pad, img_shape[1] - tw - pad))
-    y = int(np.clip(org[1], th + pad, img_shape[0] - base - pad))
+    bw, bh = tw + 2 * pad, th + base + 2 * pad
+    # centre far enough along direction that the box edge is `dist` from the anchor
+    c = anchor + direction * (dist + 0.5 * abs(bw * direction[0]) + 0.5 * abs(bh * direction[1]))
+    x = int(np.clip(c[0] - tw / 2, pad, img_shape[1] - tw - pad))
+    y = int(np.clip(c[1] + (th - base) / 2, th + pad, img_shape[0] - base - pad))
     return x, y, (x - pad, y - th - pad, x + tw + pad, y + base + pad)
 
 
-def _place_labels(img: np.ndarray, labels: list[tuple], thickness: int) -> None:
-    """Draw labels in the given order, skipping any whose box overlaps one already drawn.
+def _place_labels(img: np.ndarray, labels: list[tuple], thickness: int,
+                  gap_mask: np.ndarray) -> None:
+    """Draw labels in the given order, keeping them off the gap and off each other.
 
-    labels: [(text, org, scale, colour), ...], most important first.
+    labels: [(text, anchor, direction, dist, scale, colour), ...], most important first.
+    A label whose box touches gap_mask is pushed further along its direction (up to
+    NUDGE_TRIES times); one still on the gap, or on a label already drawn, is skipped.
     """
     placed = []
-    for text, org, scale, color in labels:
-        x, y, box = _label_box(img.shape, text, org, scale, thickness)
-        if any(box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3]
-               for b in placed):
+    for text, anchor, direction, dist, scale, color in labels:
+        anchor, direction = np.asarray(anchor, float), np.asarray(direction, float)
+        (tw, th), base = cv.getTextSize(text, S.font, scale, thickness)
+        step = max(tw, th + base)      # px; one box size further out per try
+        for i in range(NUDGE_TRIES + 1):
+            x, y, box = _label_box(img.shape, text, anchor, direction, dist + i * step,
+                                   scale, thickness)
+            on_gap = gap_mask[max(box[1], 0):box[3], max(box[0], 0):box[2]].any()
+            if not on_gap:
+                break
+        if on_gap or any(box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3]
+                         for b in placed):
             continue
         placed.append(box)
         cv.rectangle(img, box[:2], box[2:], S.gap_label_bg, -1)
@@ -112,17 +133,22 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
     """Overlay polygons, arm centre lines, sections (two points + line between), junctions.
 
     gaps: one dict per polygon with "arms" / "junctions" in image px (see measure_image).
-    Arms are tagged "A1", "A2", ... on the image; their details go in a header band ABOVE
-    the photo together with the summary, so image y in the saved file is shifted down by
-    the band height (stored as summary_band_px in the JSON).
+    Arms are not tagged on the image: each header line "A1 ...", "A2 ..." has the colour
+    of its centre line. The header band sits ABOVE the photo together with the summary,
+    so image y in the saved file is shifted down by the band height (stored as
+    summary_band_px in the JSON).
     """
     out = frame.copy()
     scale, thickness = draw_scale(out)
-    off = 8 * thickness    # label distance from its point
+    text_px = max(thickness // 2, 1)   # thinner strokes for the small on-image labels
+    off = 4 * thickness    # label distance from its point / from the gap
 
     overlay = out.copy()
+    gap_mask = np.zeros(out.shape[:2], np.uint8)   # labels must not cover this
     for poly in polygons_px:
         cv.fillPoly(overlay, [poly.astype(np.int32)], S.yellow, S.line)
+        cv.fillPoly(gap_mask, [poly.astype(np.int32)], 255)
+    gap_mask = cv.dilate(gap_mask, np.ones((off, off), np.uint8))
     out = cv.addWeighted(overlay, OVERLAY_ALPHA, out, 1.0 - OVERLAY_ALPHA, 0)
     cv.polylines(out, [marker.astype(np.int32)], True, S.green, thickness, S.line)
 
@@ -134,15 +160,13 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
     for arm, color in zip(arms, colors):
         line = np.round(arm["polyline_px"]).astype(np.int32)
         cv.polylines(out, [line], arm["closed"], color, 1 * thickness, S.line)  # centre line
-        mid = _ipt(line[len(line) // 2])
-        tags.append((f"A{arm['id']}", (mid[0] + off, mid[1] - off), TAG_SCALE * scale, color))
     for gap in gaps:
         for j in gap["junctions"]:
             c = _ipt(j["centre_px"])
             cv.circle(out, c, max(int(round(j["radius_px"])), thickness), JUNCTION_COLOR,
                       thickness, S.line)
-            tags.append((j["type"], (c[0] + int(j["radius_px"]) + off, c[1]),
-                         TAG_SCALE * scale, JUNCTION_COLOR))
+            tags.append((j["type"], c, (1, 0), j["radius_px"] + off, TAG_SCALE * scale,
+                         JUNCTION_COLOR))
             j_types[j["type"]] += 1
 
     # 2. ... then every section's line between its two points, points on top
@@ -158,13 +182,19 @@ def annotate_gaps(frame: np.ndarray, polygons_px: list[np.ndarray], gaps: list[d
             ws = [sec["gap_mm"] for sec in secs]
             first = {int(np.argmin(ws)), int(np.argmax(ws))}
             for i, sec in enumerate(secs):
-                right = max(_ipt(sec["p1_px"]), _ipt(sec["p2_px"]))
-                lab = (f"{sec['gap_mm']:.1f}", (right[0] + off, right[1] + off // 2),
-                       1.1 * scale, S.blue)   # section label font
+                # label beyond the right (or lower, for a near-vertical section)
+                # end-point, pointing away from the gap: one side per arm
+                a, b = np.asarray(sec["p1_px"]), np.asarray(sec["p2_px"])
+                axis = 0 if abs(a[0] - b[0]) >= abs(a[1] - b[1]) else 1
+                p, q = (a, b) if a[axis] >= b[axis] else (b, a)
+                d = p - q
+                n = np.linalg.norm(d)
+                lab = (f"{sec['gap_mm']:.1f}", p, d / n if n else (1, 0), off,
+                       SECTION_SCALE * scale, S.blue)
                 (extremes if i in first else others).append(lab)
             widths += ws
 
-    _place_labels(out, tags + extremes + others, thickness)
+    _place_labels(out, tags + extremes + others, text_px, gap_mask)
 
     if not widths:
         return out
